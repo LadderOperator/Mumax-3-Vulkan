@@ -1,3 +1,5 @@
+//go:build !vulkan
+
 package cufft
 
 import (

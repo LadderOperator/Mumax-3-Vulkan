@@ -1,0 +1,87 @@
+#version 450
+// Vulkan compute port of
+//   3-master/cuda/hopfindex-solidangle-fourier-summand.cu
+//
+// Computes the summand  F(-k) . [k x F(k)] / k^2  for the solid-angle Hopf
+// index integral.
+//
+// DOCUMENTED DEVIATION — this is the ONE kernel in the whole port whose CUDA
+// original deliberately uses DOUBLE precision: it builds cuDoubleComplex
+// operands and does the complex arithmetic in double, even though every input
+// is a float. The port does the same arithmetic in float32.
+//
+// The complex algebra is expanded symbolically first, so the port and the
+// source compute the SAME expression — only the evaluation precision differs.
+// With F = (re, im) and k real:
+//
+//   F(-k) * (ky*Fz - kz*Fy)  has imaginary part   reX*B - imX*A
+//   F(-k) * (kz*Fx - kx*Fz)  has imaginary part   reY*D - imY*C
+//   F(-k) * (kx*Fy - ky*Fx)  has imaginary part   reZ*Fm - imZ*E
+//
+// where A,B,C,D,E,Fm are the real 2-vectors above. Summing the three imaginary
+// parts and dividing by k^2 reproduces cuCimag(...) exactly.
+//
+// TestSolidAngleFourierSummand measures the float32-vs-float64 gap against a
+// float64 reference (which is what CUDA computes) to check the loss is benign.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufSum { float summand_array[]; };
+layout(set = 0, binding = 1, std430) buffer BufKX { float FkX_array[]; }; // interleaved cplx
+layout(set = 0, binding = 2, std430) buffer BufKY { float FkY_array[]; };
+layout(set = 0, binding = 3, std430) buffer BufKZ { float FkZ_array[]; };
+
+layout(push_constant) uniform PC {
+    int Nx; // 0
+    int Ny; // 4
+    int Nz; // 8
+} pc;
+
+int idx(int ix, int iy, int iz) {
+    return (iz * pc.Ny + iy) * pc.Nx + ix;
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    float kx = float(id.x) / float(pc.Nx);
+    float ky = float(id.y) / float(pc.Ny);
+    float kz = float(id.z) / float(pc.Nz);
+
+    // k-space values live in [-1/2, 1/2]; fold the upper half back.
+    if (id.x >= pc.Nx / 2) kx -= 1.0;
+    if (id.y >= pc.Ny / 2) ky -= 1.0;
+    if (id.z >= pc.Nz / 2) kz -= 1.0;
+
+    float k2 = kx * kx + ky * ky + kz * kz;
+
+    int I = idx(id.x, id.y, id.z);
+    int e = 2 * I;
+
+    if (k2 == 0.0) {
+        // Avoid division by zero at k = 0.
+        summand_array[I] = 0.0;
+    } else {
+        float reFkX = FkX_array[e];
+        float reFkY = FkY_array[e];
+        float reFkZ = FkZ_array[e];
+        float imFkX = FkX_array[e + 1];
+        float imFkY = FkY_array[e + 1];
+        float imFkZ = FkZ_array[e + 1];
+
+        // A,B are ky*Fz - kz*Fy ; C,D are kz*Fx - kx*Fz ; E,Fm are kx*Fy - ky*Fx
+        float A = ky * reFkZ - kz * reFkY;
+        float B = ky * imFkZ - kz * imFkY;
+        float C = kz * reFkX - kx * reFkZ;
+        float D = kz * imFkX - kx * imFkZ;
+        float E = kx * reFkY - ky * reFkX;
+        float Fm = kx * imFkY - ky * imFkX;
+
+        // Imaginary parts of the three products, summed. F(-k) = (re, -im).
+        float summand = reFkX * B - imFkX * A
+                      + reFkY * D - imFkY * C
+                      + reFkZ * Fm - imFkZ * E;
+
+        summand_array[I] = summand / k2;
+    }
+}

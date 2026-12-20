@@ -1,233 +1,164 @@
 <!-- markdownlint-disable MD033 -->
 
-# mumax³
+# mumax³ · Vulkan backend
 
-**GPU-accelerated micromagnetism.**
+**GPU-accelerated micromagnetic simulation — now with a cross-vendor Vulkan compute backend.**
 
-Paper on the design and verification of MuMax3: <http://scitation.aip.org/content/aip/journal/adva/4/10/10.1063/1.4899186>
+This repository is a fork of [mumax³](https://mumax.github.io) **v3.12** that adds a
+[Vulkan](https://www.vulkan.org/) GPU backend alongside the original NVIDIA CUDA backend.
+The Vulkan backend lets mumax³ run on **any Vulkan 1.1+ device** — AMD, Intel and other
+vendors' integrated (APU/iGPU) and discrete GPUs — without requiring the NVIDIA CUDA
+toolkit.
 
-<!-- [![Build Status](https://travis-ci.org/mumax/3.svg?branch=master)](https://travis-ci.org/mumax/3) -->
+## Relationship to the original mumax³
 
-## Downloads and documentation
+| | |
+|---|---|
+| **Base version** | mumax³ `v3.12` (git tag `v3.12`) |
+| **Original copyright** | Copyright (C) 2012–2014 Arne Vansteenkiste |
+| **Original contributors** | Ahmad Syukri, Colin Jermain, Jonathan Leliaert, Mykola Dvornik (Dynamat LAB, Ghent University) |
+| **Original license** | GNU GPL version 3 — see [LICENSE](LICENSE) |
+| **Design paper** | A. Vansteenkiste *et al.*, *AIP Advances* **4**, 107133 (2014) · <http://scitation.aip.org/content/aip/journal/adva/4/10/10.1063/1.4899186> |
+| **Upstream repository** | <https://github.com/mumax/3> |
+| **Upstream site** | <https://mumax.github.io> (pre-built binaries, documentation, examples) |
 
-👉 Pre-compiled binaries, examples, and documentation are available on the [mumax³ homepage](https://mumax.github.io).
+The **original CUDA backend is left unchanged** and remains the default build. The Vulkan
+backend is an *addition*, selected at compile time with the Go build tag `vulkan`. Nothing
+about the upstream simulation semantics, script language, or CUDA code paths is altered.
 
-Documentation of several tools, like `mumax3-convert`, is available [here](https://godoc.org/github.com/mumax/3/cmd).
+## Why a Vulkan backend?
+
+- **Cross-vendor**: runs on AMD, Intel and other GPUs — not only NVIDIA hardware.
+- **No CUDA toolkit**: only a Vulkan loader (shipped with any modern GPU driver) is needed
+  at runtime; shaders are compiled from GLSL to SPIR-V at start-up via `shaderc`.
+- **Same mumax³**: identical script language, physics, and output — only the GPU compute
+  layer is swapped.
+
+## Architecture of the Vulkan port
+
+| Path | Role |
+|---|---|
+| `vulkan/` | Self-contained Vulkan device/queue/memory/shader layer (Go + cgo): device init, command-buffer ring dispatch, memory pool & arenas, RNG, GLSL→SPIR-V compilation. |
+| `cuda/vk_*.go` | Vulkan implementation of the `cuda` package's API (memory, buffers, FFT, demag convolution, reduce, kernels glue), built with `-tags vulkan`. |
+| `cuda/*_wrapper.go`, `cuda/cu/`, `cuda/cufft/`, `cuda/curand/` | Original CUDA code, gated with `//go:build !vulkan` so it is excluded from the Vulkan build. |
+| `vulkan/shaders/*.comp` | GLSL compute shaders (pad/unpad, zero-fill, etc.), embedded via `go:embed`. |
+| `vkfft-shim/` | A thin C++ shim around the header-only [VkFFT](https://github.com/DTolm/VkFFT) library, so Go/cgo can use it. VkFFT itself is vendored under `vkfft-shim/VkFFT/`. |
+
+The FFT path is fully GPU-resident, dispatch uses a lock-free command-buffer ring, and the
+memory pool auto-detects **unified** (APU/iGPU, host-visible device memory) versus
+**non-unified** (discrete GPU) memory architectures and picks a mapped or staged policy
+accordingly.
+
+## Status
+
+- Passes the mumax³ self-verifying script suite: **171 / 176** scripts PASS.
+  The remaining 5 are documented as *inherent* cross-backend cases — 4 sit at the
+  float32/RNG tolerance boundary when compared against CUDA-derived reference values, and
+  1 (`relax-stress.mx3`) is a deliberately heavy stress test — not correctness defects.
+- Validated on an AMD Ryzen AI Max+ / Radeon 8060S APU (integrated GPU, unified memory,
+  Linux/RADV). The staged (discrete-GPU) memory path is validated by policy override.
+
+## Disclaimer and limitations
+
+- **For testing on non-NVIDIA systems only.** This backend exists so that mumax³ can be run
+  and *tested on machines without NVIDIA hardware* (AMD, Intel and other Vulkan GPUs). It is
+  a community alternative compute path — not a CUDA-equivalent, nor an NVIDIA-endorsed,
+  product.
+- **Current precision limits.** Results are *not* bit-identical to the CUDA backend.
+  Floating-point operation ordering differs, and the random-number generator produces a
+  different stream than cuRAND, so stochastic/thermal runs and tightly-toleranced quantities
+  can deviate slightly from CUDA-derived reference values (a few upstream verification
+  scripts sit at the float32 / tolerance boundary for this reason — see
+  [Status](#status)).
+- **Academic use — assess the risk yourself.** If you use this fork for academic or research
+  purposes (e.g. in a paper or thesis), it is *your* responsibility to judge whether its
+  numerical accuracy is adequate for your conclusions. Where it matters, cross-check against
+  the CUDA backend or analytical / known benchmarks before drawing or publishing conclusions.
+- **No warranty — use at your own risk.** This software is provided "as is" under the GNU
+  GPL v3 (see [LICENSE](LICENSE)), without warranty of any kind, including merchantability
+  or fitness for a particular purpose. Always verify outputs yourself.
+  **Use at your own risk.**
+- **Porting disclosure.** The CUDA→Vulkan migration was carried out with the assistance of a
+  locally deployed **Qwen4-35B-A3B** language model.
+
+## Building
+
+### Prerequisites
+
+- **Go** 1.22 or newer.
+- **A C/C++ toolchain for cgo** — on Linux `gcc`/`g++`; on Windows [mingw-w64](https://www.mingw-w64.org/) or MSVC.
+- **Vulkan loader + headers** — `libvulkan.so` (Linux) / `vulkan-1.dll` + import library (Windows), plus `vulkan/vulkan.h`. These ship with any recent GPU driver and the [Vulkan SDK](https://vulkan.lunarg.com/).
+- **shaderc** — for GLSL → SPIR-V compilation (`shaderc_combined`). Pre-built binaries are available from the [shaderc releases](https://github.com/google/shaderc/releases), or build it from source.
+- **C++17 compiler** — to build the VkFFT shim (same toolchain as cgo).
+
+### 1. Build the VkFFT shim
+
+The shim is a small static library compiled from the vendored VkFFT headers:
+
+```bash
+cd vkfft-shim
+# Point the build at your Vulkan and shaderc installations:
+export VULKAN_INC=/path/to/vulkan/include     # directory containing vulkan/vulkan.h
+export VULKAN_LIB=/path/to/vulkan/lib         # directory containing the Vulkan loader
+export SHADERC_DIR=/path/to/shaderc           # shaderc install/build root
+bash build.sh                                 # -> build/libvkfftshim.a
+```
+
+### 2. Build mumax³ with the Vulkan backend
+
+```bash
+go build -tags vulkan -o mumax3 ./cmd/mumax3/
+```
+
+> **Note on include/library paths.** The cgo directives in `vulkan/*.go` reference the
+> Vulkan loader and shaderc by path. On a fresh system you may need to point the build at
+> your own installations — either by editing those directives, or by exporting
+> `CGO_CFLAGS` / `CGO_LDFLAGS` (cgo combines these with the in-source directives). The
+> `vkfft-shim/build.sh` script above already accepts the paths via environment variables.
+
+### Building the CUDA backend (original, unchanged)
+
+The default build (no `-tags vulkan`) is the original CUDA backend. For its full build
+instructions (NVIDIA driver, CUDA toolkit, `make`, Windows deploy script) see the upstream
+[mumax³ README](https://github.com/mumax/3/blob/master/README.md) and the
+[mumax³ homepage](https://mumax.github.io).
+
+## Running
+
+```bash
+./mumax3 -http "" your_script.mx3      # run a script without the web GUI
+./mumax3 your_script.mx3               # run with the web GUI
+```
+
+The Vulkan backend is chosen automatically once built with `-tags vulkan`; `mumax3` will
+report `Vulkan backend` in its start-up banner. Useful environment variables:
+
+- `MUMAX3_VK_POOL_MB` — override the memory-pool size.
+- `MUMAX3_VK_POLICY=mapped|staged` — force the memory policy (for testing unified vs.
+  discrete-GPU paths).
+- `MUMAX3_VK_TIMERS=1` — print per-subsystem timing on exit.
+
+## Third-party components and license
+
+This fork, like mumax³, is distributed under the **GNU General Public License, version 3**
+(see [LICENSE](LICENSE)). The following components are used:
+
+| Component | License | How it is used |
+|---|---|---|
+| mumax³ (original) | GPL v3 — (C) 2012–2014 Arne Vansteenkiste et al. | Base of this fork |
+| Vulkan backend (this fork) | GPL v3 (inherited) | `vulkan/`, `cuda/vk_*.go`, `vulkan/shaders/`, `vkfft-shim/` shim |
+| [VkFFT](https://github.com/DTolm/VkFFT) | MIT — (C) 2020–present Dmitrii Tolmachev | Vendored under `vkfft-shim/VkFFT/`; its license text is preserved there |
+| [Google shaderc](https://github.com/google/shaderc) | Apache License 2.0 | Build-time dependency (GLSL → SPIR-V); **not** redistributed in this repository |
+| Vulkan loader / `vulkan.h` | Provided by the GPU driver / Vulkan SDK | Runtime + build dependency; not redistributed here |
+
+The Vulkan-backend source added by this fork is copyright the mumax-3-vulkan authors and,
+as a derivative work of mumax³, is licensed under the GPL v3 — see the added notice in
+[LICENSE](LICENSE).
+
+Vulkan and the Vulkan logo are trademarks of The Khronos Group Inc. and are used under
+license. This product includes software developed by the mumax³ project.
 
 ## Contributing
 
-Contributions are gratefully accepted. To contribute code, fork our GitHub repo and send a pull request.
-
-## Building from source
-
-Consider downloading a [pre-compiled mumax³ binary](https://mumax.github.io/download.html).
-
-If you want to compile nevertheless, 4 essential components will be required to build mumax³: an ***NVIDIA driver***, ***Go***, ***CUDA*** (&leq;12.9) and ***C***.
-
-* *If they are not yet present on your system*: install them as detailed below.
-* *If they are already installed*: check if they work correctly by running the *check* for each component written below.
-
-Click on the arrows below to expand the installation instructions:<br><sub><sup>These instructions were made for Windows 10 and Ubuntu 22.04 (but should be applicable to all Debian systems). Your mileage may vary.</sup></sub>
-
-<details><summary><b><i>Install an NVIDIA driver</i></b></summary>
-
-* **Windows**: Find a suitable driver [here](https://www.nvidia.com/en-us/drivers/).
-* **Linux**: [Install the NVIDIA proprietary driver](https://www.nvidia.com/en-us/drivers/unix/). <!-- version 440.44 recommended --><details><summary>Troubleshooting Linux &rarr;click here&larr;</summary>
-  If the following error occurs, proceed as follows:
-
-  ```batch
-  nvidia-smi has failed because it couldn't communicate with the NVIDIA driver. Make sure that the latest NVIDIA driver is installed and running
-  ```
-
-  1) Check for existing NVIDIA drivers.
-      * Run `dpkg -l | grep nvidia` to see if any NVIDIA drivers are installed.
-      * If it shows some drivers, you might want to uninstall them before proceeding with the clean installation: `sudo apt-get --purge remove '*nvidia*'`
-  2) Update system packages. Make sure your system is up to date with `sudo apt update` and `sudo apt upgrade`.
-  3) (Optional but recommended:) Add the official NVIDIA PPA to ensure you have access to the latest NVIDIA drivers with `sudo add-apt-repository ppa:graphics-drivers/ppa` and `sudo apt update`.
-  4) Install the recommended driver. Ubuntu can automatically detect and recommend the right NVIDIA driver for your system with the command `ubuntu-drivers devices`. This will list the available drivers for your GPU and mark the recommended one. <br> To install the recommended NVIDIA driver, use `sudo apt install nvidia-driver-<version>` (replace `<version>` with the number of the recommended driver e.g., nvidia-driver-535)
-  5) Reboot your system with `sudo reboot` to apply the changes.
-
-  6) Verify the installation with `nvidia-smi`. This returns something like this, which shows you the driver version in the top center:
-
-  ```bash
-      +-----------------------------------------------------------------------------------------+
-      | NVIDIA-SMI 552.22                 Driver Version: 552.22         CUDA Version: 12.4     |
-      |-----------------------------------------+------------------------+----------------------+
-      | GPU  Name                     TCC/WDDM  | Bus-Id          Disp.A | Volatile Uncorr. ECC |
-      | Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
-      |                                         |                        |               MIG M. |
-      |=========================================+========================+======================|
-      |   0  NVIDIA GeForce RTX 3080 ...  WDDM  |   00000000:01:00.0 Off |                  N/A |
-      | N/A   53C    P8              9W /  115W |     257MiB /   8192MiB |      0%      Default |
-      |                                         |                        |                  N/A |
-      +-----------------------------------------+------------------------+----------------------+
-
-      +-----------------------------------------------------------------------------------------+
-      | Processes:                                                                              |
-      |  GPU   GI   CI        PID   Type   Process name                              GPU Memory |
-      |        ID   ID                                                               Usage      |
-      |=========================================================================================|
-      |    0   N/A  N/A     28420    C+G   ...Programs\Microsoft VS Code\Code.exe      N/A      |
-      |    0   N/A  N/A     31888    C+G   ...les\Microsoft OneDrive\OneDrive.exe      N/A      |
-      +-----------------------------------------------------------------------------------------+
-  ```
-
-  </details>
-* **WSL**: Follow the instructions and troubleshooting for Linux above. If you encounter issues/errors during that process, see the troubleshooting section below: <details><summary>Troubleshooting WSL &rarr;click here&larr;</summary>
-    When using Windows Subsystem for Linux, your graphics card might not be recognized. If an error occurs after running the command:
-
-    1) If `ubuntu-drivers devices` throws the error
-        * `Command 'ubuntu-drivers' not found`: run the command `sudo apt install ubuntu-drivers-common`.
-        * `ERROR:root:aplay command not found`: run the command `sudo apt install alsa-utils`.
-    2) If `sudo apt install nvidia-driver-<version>` throws the error `E: Unable to locate package nvidia-driver-<version>`: run the commands
-
-        ```bash
-        sudo apt install software-properties-gtk
-        sudo add-apt-repository universe
-        sudo add-apt-repository multiverse
-        sudo apt update
-        sudo apt install nvidia-driver-<version> 
-        ```
-
-    3) If `nvidia-smi` throws the error `nvidia: command not found`: the controller is probably not using the correct interface (`sudo lshw -c display` should show NVIDIA). To solve this, follow [these steps](https://learn.microsoft.com/en-us/windows/wsl/tutorials/gpu-compute). If a `docker: permission denied` error occurs: close and re-open WSL.
-
-  </details>
-
-👉 *Check NVIDIA driver installation with: `nvidia-smi`*
-
-</details>
-
-<details><summary><b><i>Install CUDA</i></b> &leq;12.9</summary>
-
-* **Windows**: Download an installer from [the CUDA website](https://developer.nvidia.com/cuda-downloads).
-  * ⚠️ **To be on the safe side, it is recommended to install CUDA in a directory without spaces, like `C:\cuda`.** Spaces should not cause issues when running `deploy_windows.ps1`, but this is not guaranteed.
-* **Linux**: Use `sudo apt-get install nvidia-cuda-toolkit`, or [download an installer](https://developer.nvidia.com/cuda-downloads).
-  * Pick the default installation path. **If this is not `usr/local/cuda/`, create a symlink to that path.**
-  * Match the version shown in your driver (see top right in `nvidia-smi` output).
-  * When prompted what to install: do not install the driver again, only the CUDA toolkit.
-  * Add the CUDA `bin` and `lib64` paths to your `PATH` and `LD_LIBRARY_PATH` by adding the following lines at the end of your shell profile file (usually `.bashrc` for Bash):
-
-    ```bash
-    export PATH=/usr/local/cuda/bin:$PATH
-    export LD_LIBRARY_PATH=/usr/local/cuda/lib64:$LD_LIBRARY_PATH
-    ```
-
-    Apply the changes with `source ~/.bashrc`.
-
-👉 *Check CUDA installation with: `nvcc --version`*
-
-</details>
-
-<details><summary><b><i>Install Go</i></b></summary>
-
-* Download and install from [the Go website](https://go.dev/doc/install).
-* The `GOPATH` environment variable should have been set automatically (note: the folder it points to probably doesn't exist yet).<br>*Check with `go env GOPATH`.* <details><summary><i>Click here to set `GOPATH` manually if it does not exist.</i></summary>
-  * On **Windows:** `%USERPROFILE%/go` is often used, e.g. `C:/Users/<name>/go`. See [this guide](https://www.wikihow.com/Change-the-PATH-Environment-Variable-on-Windows) if you are unfamiliar with environment variables.
-  * On **Linux:** `~/go` is often used. Open or create the `~/.bashrc` file and add the following lines.
-
-    ```bash
-    export GOPATH=$HOME/go
-    export PATH=$GOPATH/bin:$PATH
-    ```
-
-    After editing the file, apply the changes by running `source ~/.bashrc`.
-    </details>
-
-👉 *Check Go installation with: `go version`*
-
-</details>
-
-<details><summary><b><i>Install a C compiler</i></b></summary>
-
-* **Linux:** `sudo apt-get install gcc`
-  * ⚠️ each CUDA version has a maximum supported `gcc` version. [This StackOverflow answer](https://stackoverflow.com/a/46380601) lists the maximum supported `gcc` version for each CUDA version. If necessary, use `sudo apt-get install gcc-<min_version>` instead, with the appropriate `<min_version>`.
-* **Windows:**
-  * CUDA does not support the `gcc` compiler on Windows, so download and install [Visual Studio](https://visualstudio.microsoft.com/downloads/) with the "Desktop development with C++" workload.  After installing, check if the path to `cl.exe` was added to your `PATH` environment variable (i.e., check whether `where cl.exe` returns an appropriate path like `C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.29.30133\bin\HostX64\x64`). If not, add it manually.
-  * To compile Go, on the other hand, `gcc` is needed. Usually this is included in the Go installation, but if not it can be downloaded and installed from [w64devkit](https://github.com/skeeto/w64devkit/releases).
-
-👉 *Check C installation with: `gcc --version` on Linux and `where.exe cl.exe` on Windows.*
-
-</details>
-
-<details><summary>(Optional: <b><i>install git</i></b> to contribute to mumax³)</summary>
-
-<sub><sup>If you don't have a GitHub profile yet, make one [here](https://github.com/join).</sup></sub>
-
-* **Windows:** [Download](https://git-scm.com/downloads) and install.
-  <!-- If Git shows many changed .go files, but the files do not have any visible changes, this is likely due to a different line ending being used. Run `git config core.autocrlf input` in the `mumax/3` directory to avoid changing the line ending. -->
-* **Linux:** `sudo apt install git`
-* [Set up your username in Git](https://docs.github.com/en/get-started/getting-started-with-git/setting-your-username-in-git) and [setup an SSH key for your GitHub account](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account).
-
-👉 *Check Git installation with: `git –-version`*
-
-</details>
-
-<details><summary>(Optional: <b><i>install gnuplot</i></b> for pretty graphs)</summary>
-
-* **Windows:** [Download]((http://www.gnuplot.info/download.html)) and install.
-* **Linux:** `sudo apt-get install gnuplot`
-
-👉 *Check gnuplot installation with: `gnuplot -V`*
-
-</details>
-
-With these tools installed, you can build mumax³ yourself.
-
-* Within your `GOPATH` folder, create the subfolders `src/github.com/mumax`.
-* Clone the GitHub repository by running `git clone https://github.com/mumax/3.git` in that newly created `mumax` folder.
-  * If you don't have git, you can manually fetch the source [here](https://github.com/mumax/3/releases) and unzip it into `$GOPATH/src/github.com/mumax/3`.
-* Initialize a Go module by moving to the newly created folder with `cd 3/` and running `go mod init github.com/mumax/3`, followed by `go mod tidy`.
-* Query the compute capability of your GPU using the command `nvidia-smi --query-gpu=compute_cap --format=csv`. Based on this, set the environment variable `CUDA_CC`: if your compute capability is e.g., 8.9, then set the value `CUDA_CC=89`.
-* You can now compile mumax³ ...
-  * ... **on Linux:**
-
-    ```bash
-    make realclean
-    make
-    ```
-
-    Your binary is now at `$GOPATH/bin/mumax3`.
-
-    Note: each CUDA version has a maximum supported GCC version. If your default GCC compiler is too recent, you can use a different GCC compiler by instead running `make NVCC_CCBIN=<path_to_gcc>` where `<path_to_gcc>` is a less recent GCC. [Check the version compatibility here](https://stackoverflow.com/a/46380601). Alternatively, setting the `NVCC_CCBIN` environment variable achieves the same thing, allowing you to run `make` as usual.
-
-  * ... **on Windows:**
-    The `Makefile`s may experience issues with whitespaces. Instead, we recommend to use the `deploy/deploy_windows.ps1` script: this generates the Windows executables for the [mumax³ download page](https://mumax.github.io/download.html), but can also be used to build a single mumax³ executable for yourself by making the following adjustments:
-    1) Change the `$VS2022` variable to point to your Visual Studio executable. If you wish to compile for CUDA versions below v11.6, also set `$VS2017`. Example: if `where.exe cl.exe` returns `foo\bar\cl.exe`, then set `$VS2022 = "foo\bar"`.
-    2) (Not strictly necessary, but check this anyway) Throughout the file there are several `switch ( $CUDA_VERSION )` blocks. If these do not address your installed CUDA version, add your version. Consult nearby comments when in doubt.
-
-    Now you can compile mumax³ by opening Powershell in the `/deploy` directory and running
-
-    ```bat
-    ./deploy_windows.ps1 -CUDA_VERSIONS <your_cuda_version> -CUDA_CC <your_compute_capability>
-    ```
-
-    where e.g. `<your_cuda_version>` is `12.6` and `<your_compute_capability>` is `86`, if you have installed CUDA v12.6 and your GPU's compute capability is 8.6.
-
-    Your executable will be created in the `deploy/build` directory.
-
-* *Check installation with: `which mumax3` on **Linux** or `where.exe mumax3.exe` on **Windows**, followed by `mumax3 -test`.* <details><summary>Troubleshooting: `cuda.h` or `curand.h` not found: &rarr;click here&larr;</summary>
-  This usually means that the `CGO_CFLAGS` and `CGO_LDFLAGS` environment variables are not found or point to the wrong path. To fix this, either define them in the script you are using to build mumax³, or define them in the terminal before running the script.
-  * On **Windows:** set the environment variable `CUDA_PATH` to point to your CUDA folder (e.g. `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9`), then run these two lines in Powershell before running `deploy_windows.ps1`:
-
-    ```powershell
-    $env:CGO_CFLAGS = "-I `"$($env:CUDA_PATH)\include`""
-    $env:CGO_LDFLAGS = "-L `"$($env:CUDA_PATH)\lib\x64`""
-    ```
-
-  </details>
-  <details><summary>Troubleshooting: `mumax3.exe` is not generated: &rarr;click here&larr;</summary>
-
-  If, during the build process of mumax³, everything runs smoothly until you get the error that the `mumax3.exe` executable can not be found, try setting the `CGO_ENABLED` environment variable to `1` in your build script.
-
-  </details>
-  <details><summary>Troubleshooting: `vcvars64.bat` not found or could not initialise VC environment: &rarr;click here&larr;</summary>
-
-  CUDA requires Visual Studio to compile, which tries to set various environment variables.
-  If Visual Studio fails to do so automatically, you can open a new shell, manually run the `vcvars64.bat` file there (the error message should contain the path to this Batch file), and then compile mumax using that shell.
-
-  </details>
-  <details><summary>Troubleshooting: Windows errors not mentioned above: &rarr;click here&larr;</summary>
-
-  If you encounter an error during compilation on Windows, other than those mentioned above, you may try to run the compilation commands in the "Developer Powershell for VS 20XX" that should have been automatically installed alongside MSVC. Sometimes this special shell solves conflicts between MSVC and CUDA, sometimes not.
-
-  </details>
+This is a research fork; issues and pull requests are welcome. Please keep the upstream
+CUDA code paths untouched — Vulkan-specific changes belong behind the `vulkan` build tag.

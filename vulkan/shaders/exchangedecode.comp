@@ -1,0 +1,92 @@
+// Vulkan compute port of mumax3 cuda/exchangedecode.cu
+//
+// Averages aLUT2d[symidx(r0, r_neighbor)] over the cell's neighbours — the
+// "decode" half of the exchange LUT, producing a per-cell exchange constant
+// from the region assignment.
+//
+// Like dmi.comp's z block this indexes regions[i_] DIRECTLY, with no
+// is0(m0) guard: at a boundary the clamped/wrapped index is simply used.
+//
+// wx, wy, wz are part of the CUDA signature but unused in the body; they are
+// kept here so the binding/push layout matches the wrapper.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufDst { float dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufLUT { float aLUT2d[]; };
+layout(set = 0, binding = 2, std430) buffer BufReg { uint regions[]; };
+
+layout(push_constant) uniform PC {
+    float wx;    // 0  (unused, kept for signature parity)
+    float wy;    // 4  (unused)
+    float wz;    // 8  (unused)
+    int   Nx;    // 12
+    int   Ny;    // 16
+    int   Nz;    // 20
+    uint  PBC;   // 24
+} pc;
+
+#define PBCx() ((pc.PBC & 1u) != 0u)
+#define PBCy() ((pc.PBC & 2u) != 0u)
+#define PBCz() ((pc.PBC & 4u) != 0u)
+
+uint MOD(int n, int M) { return uint(((n % M) + M) % M); }
+
+int hclampx_(int v) { return PBCx() ? int(MOD(v, pc.Nx)) : min(v, pc.Nx - 1); }
+int lclampx_(int v) { return PBCx() ? int(MOD(v, pc.Nx)) : max(v, 0); }
+int hclampy_(int v) { return PBCy() ? int(MOD(v, pc.Ny)) : min(v, pc.Ny - 1); }
+int lclampy_(int v) { return PBCy() ? int(MOD(v, pc.Ny)) : max(v, 0); }
+int hclampz_(int v) { return PBCz() ? int(MOD(v, pc.Nz)) : min(v, pc.Nz - 1); }
+int lclampz_(int v) { return PBCz() ? int(MOD(v, pc.Nz)) : max(v, 0); }
+
+int idx(int ix, int iy, int iz) {
+    return (iz * pc.Ny + iy) * pc.Nx + ix;
+}
+
+// Regions are packed 4 per uint, little-endian.
+uint regAt(uint i) {
+    return (regions[i >> 2] >> ((i & 3u) << 3)) & 0xFFu;
+}
+
+// symidx from exchange.comp: the upper triangle of the LUT, row-major.
+int symidx(int i, int j) {
+    return (j <= i) ? (i * (i + 1) / 2 + j) : (j * (j + 1) / 2 + i);
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    int I = idx(id.x, id.y, id.z);
+    uint r0 = regAt(uint(I));
+
+    int i_;
+    float avg = 0.0;
+
+    i_ = idx(lclampx_(id.x - 1), id.y, id.z);
+    avg += aLUT2d[symidx(int(r0), int(regAt(uint(i_))))];
+
+    i_ = idx(hclampx_(id.x + 1), id.y, id.z);
+    avg += aLUT2d[symidx(int(r0), int(regAt(uint(i_))))];
+
+    i_ = idx(id.x, lclampy_(id.y - 1), id.z);
+    avg += aLUT2d[symidx(int(r0), int(regAt(uint(i_))))];
+
+    i_ = idx(id.x, hclampy_(id.y + 1), id.z);
+    avg += aLUT2d[symidx(int(r0), int(regAt(uint(i_))))];
+
+    // only take the vertical derivative for a 3D sim
+    if (pc.Nz != 1) {
+        i_ = idx(id.x, id.y, lclampz_(id.z - 1));
+        avg += aLUT2d[symidx(int(r0), int(regAt(uint(i_))))];
+
+        i_ = idx(id.x, id.y, hclampz_(id.z + 1));
+        avg += aLUT2d[symidx(int(r0), int(regAt(uint(i_))))];
+
+        avg /= 6.0;
+    } else {
+        avg /= 4.0;
+    }
+
+    dst[I] = avg;
+}

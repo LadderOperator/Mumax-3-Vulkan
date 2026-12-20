@@ -1,0 +1,59 @@
+#version 450
+// Vulkan compute port of mumax3 cuda/shiftbytesy.cu
+//
+// Shifts the region-byte grid along y with a clamp value at the edge.
+//
+// Work distribution note: the CUDA kernel gives each thread one BYTE, which is
+// safe there because global memory is byte-addressable and every thread writes
+// a distinct byte. A std430 uint buffer here is word-addressed, so four threads
+// writing four bytes of the same word would each read-modify-write it and lose
+// updates. Instead each invocation owns one whole word (4 cells) and stores it
+// once — race-free without atomics.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufD { uint dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufS { uint src[]; };
+
+layout(push_constant) uniform PC {
+    int   Nx;    // 0
+    int   Ny;    // 4
+    int   Nz;    // 8
+    int   N;     // 12  total cells, bounds the tail word
+    int   sh;    // 16  shift amount (signed)
+    uint  clamp; // 20  value used at the edge
+} pc;
+
+int idx(int x, int y, int z) { return x + pc.Nx * (y + pc.Ny * z); }
+// Bytes are packed 4 per uint, little-endian. A macro rather than a function,
+// because GLSL forbids dynamically indexing an array passed as a function
+// parameter (the same restriction hit in uniaxialanisotropy2.comp).
+#define BYTEAT(arr, i) ((arr[(i) >> 2] >> (((i) & 3u) << 3)) & 0xFFu)
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+
+    int wordsPerRow = (pc.Nx + 3) / 4;
+    uint W = uint((id.z * pc.Ny + id.y) * wordsPerRow + id.x);
+    int base = int(W) * 4;
+    if (base >= pc.N) return;
+
+    uint word = 0;
+    for (uint b = 0; b < 4u; b++) {
+        int cell = base + int(b);
+        if (cell >= pc.N) break;
+
+        int ix = cell % pc.Nx;
+        int iy = (cell / pc.Nx) % pc.Ny;
+        int iz = cell / (pc.Nx * pc.Ny);
+
+        uint v;
+        int sy = iy - pc.sh;
+        if (sy < 0 || sy >= pc.Ny) {
+            v = pc.clamp & 0xFFu;
+        } else {
+            v = BYTEAT(src, uint(idx(ix, sy, iz))) & 0xFFu;
+        }
+        word |= v << (b * 8u);
+    }
+    dst[W] = word;
+}

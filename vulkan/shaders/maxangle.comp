@@ -1,0 +1,114 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufDst { float dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufMx { float mx[]; };
+layout(set = 0, binding = 2, std430) buffer BufMy { float my[]; };
+layout(set = 0, binding = 3, std430) buffer BufMz { float mz[]; };
+layout(set = 0, binding = 4, std430) buffer BufA  { float aLUT2d[]; };
+layout(set = 0, binding = 5, std430) buffer BufR  { uint regions[]; };
+
+layout(push_constant) uniform PC {
+    int Nx;   // 0
+    int Ny;   // 4
+    int Nz;   // 8
+    uint PBC; // 12  bit0=x bit1=y bit2=z
+} pc;
+
+// Shared helpers, identical to exchange.comp (vulkan-verify).
+// idx() follows cuda/stencil.h: idx(ix,iy,iz) = ix + Nx*(iy + Ny*iz)
+// Integer modulo mapped to [0, M). Defined here rather than relying on GLSL's
+// float mod(), which disagrees with C's fmod() on this driver — see
+// cellindices.comp for the details.
+uint MOD(int n, int M) { return uint(((n % M) + M) % M); }
+
+int idx(int x, int y, int z) { return x + pc.Nx * (y + pc.Ny * z); }
+bool PBCx() { return (pc.PBC & 1u) != 0u; }
+bool PBCy() { return (pc.PBC & 2u) != 0u; }
+bool PBCz() { return (pc.PBC & 4u) != 0u; }
+int  hclampx(int ix) { return PBCx() ? int(MOD(ix, pc.Nx)) : min(ix, pc.Nx - 1); }
+int  lclampx(int ix) { return PBCx() ? int(MOD(ix, pc.Nx)) : max(ix, 0); }
+int  hclampy(int iy) { return PBCy() ? int(MOD(iy, pc.Ny)) : min(iy, pc.Ny - 1); }
+int  lclampy(int iy) { return PBCy() ? int(MOD(iy, pc.Ny)) : max(iy, 0); }
+int  hclampz(int iz) { return PBCz() ? int(MOD(iz, pc.Nz)) : min(iz, pc.Nz - 1); }
+int  lclampz(int iz) { return PBCz() ? int(MOD(iz, pc.Nz)) : max(iz, 0); }
+bool is0(vec3 m) { return dot(m, m) == 0.0; }
+// Lower-triangular symmetric index, from cuda/exchange.h
+int symidx(int i, int j) {
+    return (j <= i) ? ((i * (i + 1)) / 2 + j) : ((j * (j + 1)) / 2 + i);
+}
+// region byte packing: 4 regions per uint, little-endian
+uint regAt(uint i) { return (regions[i >> 2] >> ((i & 3u) << 3)) & 0xFFu; }
+
+// acos via the half-angle identity acos(x) = 2*atan(sqrt(1-x), sqrt(1+x));
+// see theta.comp and vkbackend's TestAccurateAcosIdentities. The driver's
+// builtin acos is ~3347 ULP; this construction is ~12x more accurate (297 ULP
+// over [-1,1]). Deliberately unclamped to stay faithful to the CUDA source:
+// for the unit vectors this kernel assumes the identity equals acos, and for
+// |x|>1 the sqrt of a negative argument yields NaN (IEEE), exactly as the
+// builtin acos does for out-of-domain arguments.
+float acosHi(float x) { return 2.0 * atan(sqrt(1.0 - x), sqrt(1.0 + x)); }
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    int I = idx(id.x, id.y, id.z);
+    // Faithful to the CUDA source: the neighbour angle is acos of the RAW dot
+    // product, with no normalisation and no clamping — the kernel assumes m is
+    // a unit vector. If it is not, both CUDA and this shader produce NaN, which
+    // is the behaviour being ported.
+    vec3 m0 = vec3(mx[I], my[I], mz[I]);
+    if (is0(m0)) return;          // zero magnetisation: leave dst untouched
+
+    uint r0 = regAt(uint(I));
+    float angle = 0.0;
+
+    // Each neighbour: clamp-or-wrap, substitute m0 if the neighbour is zero,
+    // and only count it when the exchange stiffness between the two regions
+    // is non-zero.
+    vec3 m_;
+    uint rn;
+    int i_;
+
+    i_ = idx(lclampx(id.x - 1), id.y, id.z);
+    m_ = vec3(mx[i_], my[i_], mz[i_]); if (is0(m_)) m_ = m0;
+    rn = regAt(uint(i_));
+    if (aLUT2d[symidx(int(r0), int(rn))] != 0.0)
+        angle = max(angle, acosHi(dot(m_, m0)));
+
+    i_ = idx(hclampx(id.x + 1), id.y, id.z);
+    m_ = vec3(mx[i_], my[i_], mz[i_]); if (is0(m_)) m_ = m0;
+    rn = regAt(uint(i_));
+    if (aLUT2d[symidx(int(r0), int(rn))] != 0.0)
+        angle = max(angle, acosHi(dot(m_, m0)));
+
+    i_ = idx(id.x, lclampy(id.y - 1), id.z);
+    m_ = vec3(mx[i_], my[i_], mz[i_]); if (is0(m_)) m_ = m0;
+    rn = regAt(uint(i_));
+    if (aLUT2d[symidx(int(r0), int(rn))] != 0.0)
+        angle = max(angle, acosHi(dot(m_, m0)));
+
+    i_ = idx(id.x, hclampy(id.y + 1), id.z);
+    m_ = vec3(mx[i_], my[i_], mz[i_]); if (is0(m_)) m_ = m0;
+    rn = regAt(uint(i_));
+    if (aLUT2d[symidx(int(r0), int(rn))] != 0.0)
+        angle = max(angle, acosHi(dot(m_, m0)));
+
+    // Vertical neighbours only in 3D simulations
+    if (pc.Nz != 1) {
+        i_ = idx(id.x, id.y, lclampz(id.z - 1));
+        m_ = vec3(mx[i_], my[i_], mz[i_]); if (is0(m_)) m_ = m0;
+        rn = regAt(uint(i_));
+        if (aLUT2d[symidx(int(r0), int(rn))] != 0.0)
+            angle = max(angle, acosHi(dot(m_, m0)));
+
+        i_ = idx(id.x, id.y, hclampz(id.z + 1));
+        m_ = vec3(mx[i_], my[i_], mz[i_]); if (is0(m_)) m_ = m0;
+        rn = regAt(uint(i_));
+        if (aLUT2d[symidx(int(r0), int(rn))] != 0.0)
+            angle = max(angle, acosHi(dot(m_, m0)));
+    }
+
+    dst[I] = angle;
+}

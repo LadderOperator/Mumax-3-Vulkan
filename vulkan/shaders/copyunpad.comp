@@ -1,0 +1,33 @@
+// Vulkan compute port of mumax3 cuda/copyunpad.cu
+//
+// Extracts the demag field after convolution on the padded grid: copies the
+// smaller dst out of the larger src. No scaling — the Bsat*vol factor was
+// already applied by copypadmul2 on the way in.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufDst { float dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufSrc { float src[]; };
+
+layout(push_constant) uniform PC {
+    int Dx; // 0
+    int Dy; // 4
+    int Dz; // 8
+    int Sx; // 12
+    int Sy; // 16
+    int Sz; // 20
+} pc;
+
+int indexD(int ix, int iy, int iz) {
+    return (iz * pc.Dy + iy) * pc.Dx + ix;
+}
+int indexS(int ix, int iy, int iz) {
+    return (iz * pc.Sy + iy) * pc.Sx + ix;
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Dx || id.y >= pc.Dy || id.z >= pc.Dz) return;
+
+    dst[indexD(id.x, id.y, id.z)] = src[indexS(id.x, id.y, id.z)];
+}

@@ -1,0 +1,47 @@
+// Vulkan compute port of mumax3 cuda/copypadmul2.cu
+//
+// Zero-pads the magnetization before the demag convolution, and multiplies by
+// Bsat * vol on the way in. dst is LARGER than src; the padding region is left
+// untouched (the caller fills it with zeros beforehand — the source comment is
+// explicit that "the remainder of dst is not filled with zeros").
+//
+// index(ix,iy,iz,Sx,Sy,Sz) = (iz*Sy + iy)*Sx + ix   (stencil.h)
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufDst { float dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufSrc { float src[]; };
+layout(set = 0, binding = 2, std430) buffer BufMs { float Ms_[]; };
+layout(set = 0, binding = 3, std430) buffer BufVol { float vol[]; };
+
+layout(push_constant) uniform PC {
+    int   Dx;      // 0
+    int   Dy;      // 4
+    int   Dz;      // 8
+    int   Sx;      // 12
+    int   Sy;      // 16
+    int   Sz;      // 20
+    float Ms_mul;  // 24
+    float mu0;     // 28  = 4*pi*1e-7, computed by the host in float64
+    uint  MsNull;  // 32
+} pc;
+
+#define AMUL(arr, mul, i, isNull) \
+    ((isNull == 1u) ? (mul) : ((mul) * arr[i]))
+
+int indexS(int ix, int iy, int iz) {
+    return (iz * pc.Sy + iy) * pc.Sx + ix;
+}
+int indexD(int ix, int iy, int iz) {
+    return (iz * pc.Dy + iy) * pc.Dx + ix;
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Sx || id.y >= pc.Sy || id.z >= pc.Sz) return;
+
+    int sI = indexS(id.x, id.y, id.z);
+    float Bsat = pc.mu0 * AMUL(Ms_, pc.Ms_mul, sI, pc.MsNull);
+    float v = vol[sI];
+    dst[indexD(id.x, id.y, id.z)] = Bsat * v * src[sI];
+}

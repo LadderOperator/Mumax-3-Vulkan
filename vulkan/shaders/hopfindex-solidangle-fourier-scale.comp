@@ -1,0 +1,38 @@
+#version 450
+// Vulkan compute port of
+//   3-master/cuda/hopfindex-solidangle-fourier-scale.cu
+//
+// Rescales the emergent field to a unit system where the cell spacing = 1.
+// Note each component is scaled by the product of the OTHER two spacings.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufFxS { float Fx_scale[]; }; // = not +=
+layout(set = 0, binding = 1, std430) buffer BufFyS { float Fy_scale[]; };
+layout(set = 0, binding = 2, std430) buffer BufFzS { float Fz_scale[]; };
+layout(set = 0, binding = 3, std430) buffer BufFx  { float Fx[]; };
+layout(set = 0, binding = 4, std430) buffer BufFy  { float Fy[]; };
+layout(set = 0, binding = 5, std430) buffer BufFz  { float Fz[]; };
+
+layout(push_constant) uniform PC {
+    float cx; // 0
+    float cy; // 4
+    float cz; // 8
+    int   Nx; // 12
+    int   Ny; // 16
+    int   Nz; // 20
+} pc;
+
+int idx(int ix, int iy, int iz) {
+    return (iz * pc.Ny + iy) * pc.Nx + ix;
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    int I = idx(id.x, id.y, id.z);
+
+    Fx_scale[I] = Fx[I] * pc.cy * pc.cz;
+    Fy_scale[I] = Fy[I] * pc.cx * pc.cz;
+    Fz_scale[I] = Fz[I] * pc.cx * pc.cy;
+}

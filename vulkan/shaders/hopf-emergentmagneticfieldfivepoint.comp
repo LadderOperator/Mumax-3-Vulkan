@@ -1,0 +1,118 @@
+#version 450
+// Vulkan compute port of
+//   3-master/cuda/hopf-emergentmagneticfieldfivepoint.cu
+//
+// Emergent magnetic field
+//   F_i = (1/8pi) eps_ijk m . (dm/dx_j x dm/dx_k)
+//
+// Five-point stencil: +/-1 and +/-2 neighbours, seven branches
+// that degrade order near boundaries or where a neighbour is zero.
+//
+// Assigns Fx/Fy/Fz (does not accumulate).
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufFx { float Fx[]; };
+layout(set = 0, binding = 1, std430) buffer BufFy { float Fy[]; };
+layout(set = 0, binding = 2, std430) buffer BufFz { float Fz[]; };
+layout(set = 0, binding = 3, std430) buffer BufMx { float mx[]; };
+layout(set = 0, binding = 4, std430) buffer BufMy { float my[]; };
+layout(set = 0, binding = 5, std430) buffer BufMz { float mz[]; };
+
+layout(push_constant) uniform PC {
+    float prefactor; // 0
+    float icycz;     // 4
+    float iczcx;     // 8
+    float icxcy;     // 12
+    int   Nx;        // 16
+    int   Ny;        // 20
+    int   Nz;        // 24
+    uint  PBC;       // 28
+} pc;
+
+bool is0(vec3 m) { return dot(m, m) == 0.0; }
+
+#define PBCx() ((pc.PBC & 1u) != 0u)
+#define PBCy() ((pc.PBC & 2u) != 0u)
+#define PBCz() ((pc.PBC & 4u) != 0u)
+
+int idx(int ix, int iy, int iz) {
+    return (iz * pc.Ny + iy) * pc.Nx + ix;
+}
+int hclamp(int v, int n, bool pbc) {
+    if (pbc) return int(((v % n) + n) % n);
+    return min(v, n - 1);
+}
+int lclamp(int v, int n, bool pbc) {
+    if (pbc) return int(((v % n) + n) % n);
+    return max(v, 0);
+}
+vec3 loadM(int x, int y, int z, bool present) {
+    if (!present) return vec3(0.0);
+    int i_ = idx(x, y, z);
+    return vec3(mx[i_], my[i_], mz[i_]);
+}
+
+// Seven-branch stencil; a missing neighbour is passed as vec3(0).
+// Branch order matters: the first match wins, exactly as in the source.
+vec3 deriv5(vec3 m0, vec3 mm2, vec3 mm1, vec3 mp1, vec3 mp2) {
+    bool p1z = is0(mp1);
+    bool m1z = is0(mm1);
+    bool p2z = is0(mp2);
+    bool m2z = is0(mm2);
+
+    if (p1z && m1z) {
+        return vec3(0.0);
+    } else if ((m2z || p2z) && !p1z && !m1z) {
+        return 0.5 * (mp1 - mm1);
+    } else if (p1z && m2z) {
+        return m0 - mm1;
+    } else if (m1z && p2z) {
+        return -m0 + mp1;
+    } else if (!m2z && p1z) {
+        return 0.5 * mm2 - 2.0 * mm1 + 1.5 * m0;
+    } else if (!p2z && m1z) {
+        return -0.5 * mp2 + 2.0 * mp1 - 1.5 * m0;
+    }
+    return (2.0 / 3.0) * (mp1 - mm1) + (1.0 / 12.0) * (mm2 - mp2);
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    int I = idx(id.x, id.y, id.z);
+    vec3 m0 = vec3(mx[I], my[I], mz[I]);
+
+    if (is0(m0)) {
+        Fx[I] = 0.0;
+        Fy[I] = 0.0;
+        Fz[I] = 0.0;
+        return;
+    }
+
+    vec3 dmdx = deriv5(m0,
+        loadM(lclamp(id.x - 2, pc.Nx, PBCx()), id.y, id.z, id.x - 2 >= 0 || PBCx()),
+        loadM(lclamp(id.x - 1, pc.Nx, PBCx()), id.y, id.z, id.x - 1 >= 0 || PBCx()),
+        loadM(hclamp(id.x + 1, pc.Nx, PBCx()), id.y, id.z, id.x + 1 < pc.Nx || PBCx()),
+        loadM(hclamp(id.x + 2, pc.Nx, PBCx()), id.y, id.z, id.x + 2 < pc.Nx || PBCx()));
+    vec3 dmdy = deriv5(m0,
+        loadM(id.x, lclamp(id.y - 2, pc.Ny, PBCy()), id.z, id.y - 2 >= 0 || PBCy()),
+        loadM(id.x, lclamp(id.y - 1, pc.Ny, PBCy()), id.z, id.y - 1 >= 0 || PBCy()),
+        loadM(id.x, hclamp(id.y + 1, pc.Ny, PBCy()), id.z, id.y + 1 < pc.Ny || PBCy()),
+        loadM(id.x, hclamp(id.y + 2, pc.Ny, PBCy()), id.z, id.y + 2 < pc.Ny || PBCy()));
+    vec3 dmdz = deriv5(m0,
+        loadM(id.x, id.y, lclamp(id.z - 2, pc.Nz, PBCz()), id.z - 2 >= 0 || PBCz()),
+        loadM(id.x, id.y, lclamp(id.z - 1, pc.Nz, PBCz()), id.z - 1 >= 0 || PBCz()),
+        loadM(id.x, id.y, hclamp(id.z + 1, pc.Nz, PBCz()), id.z + 1 < pc.Nz || PBCz()),
+        loadM(id.x, id.y, hclamp(id.z + 2, pc.Nz, PBCz()), id.z + 2 < pc.Nz || PBCz()));
+
+
+    vec3 dmdy_x_dmdz = cross(dmdy, dmdz);
+    vec3 dmdz_x_dmdx = cross(dmdz, dmdx);
+    vec3 dmdx_x_dmdy = cross(dmdx, dmdy);
+
+    Fx[I] = 2.0 * pc.prefactor * pc.icycz * dot(m0, dmdy_x_dmdz);
+    Fy[I] = 2.0 * pc.prefactor * pc.iczcx * dot(m0, dmdz_x_dmdx);
+    Fz[I] = 2.0 * pc.prefactor * pc.icxcy * dot(m0, dmdx_x_dmdy);
+}
+

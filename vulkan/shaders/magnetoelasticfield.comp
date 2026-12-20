@@ -1,0 +1,83 @@
+// Vulkan compute port of mumax3 cuda/magnetoelasticfield.cu
+//
+// Adds the magneto-elastic coupling field to B:  H = -dUmel/dM, with Umel the
+// magneto-elastic energy density (Gurevich & Melkov eq. 12.18).
+//
+// The strain tensor is symmetric, so Eyx = Exy, Ezx = Exz, Ezy = Eyz and only
+// six components are supplied.
+//
+// ACCUMULATES into Bx/By/Bz.
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufBx { float Bx[]; }; // += not =
+layout(set = 0, binding = 1, std430) buffer BufBy { float By[]; };
+layout(set = 0, binding = 2, std430) buffer BufBz { float Bz[]; };
+layout(set = 0, binding = 3, std430) buffer BufMx { float mx[]; };
+layout(set = 0, binding = 4, std430) buffer BufMy { float my[]; };
+layout(set = 0, binding = 5, std430) buffer BufMz { float mz[]; };
+layout(set = 0, binding = 6, std430) buffer BufExx { float exx_[]; };
+layout(set = 0, binding = 7, std430) buffer BufEyy { float eyy_[]; };
+layout(set = 0, binding = 8, std430) buffer BufEzz { float ezz_[]; };
+layout(set = 0, binding = 9, std430) buffer BufExy { float exy_[]; };
+layout(set = 0, binding = 10, std430) buffer BufExz { float exz_[]; };
+layout(set = 0, binding = 11, std430) buffer BufEyz { float eyz_[]; };
+layout(set = 0, binding = 12, std430) buffer BufB1 { float B1_[]; };
+layout(set = 0, binding = 13, std430) buffer BufB2 { float B2_[]; };
+layout(set = 0, binding = 14, std430) buffer BufMs { float Ms_[]; };
+
+layout(push_constant) uniform PC {
+    float exx_mul;   // 0
+    float eyy_mul;   // 4
+    float ezz_mul;   // 8
+    float exy_mul;   // 12
+    float exz_mul;   // 16
+    float eyz_mul;   // 20
+    float B1_mul;    // 24
+    float B2_mul;    // 28
+    float Ms_mul;    // 32
+    int   N;         // 36
+    uint  ExxNull;   // 40
+    uint  EyyNull;   // 44
+    uint  EzzNull;   // 48
+    uint  ExyNull;   // 52
+    uint  ExzNull;   // 56
+    uint  EyzNull;   // 60
+    uint  B1Null;    // 64
+    uint  B2Null;    // 68
+    uint  MsNull;    // 72
+} pc;
+
+#define AMUL(arr, mul, i, isNull) \
+    ((isNull == 1u) ? (mul) : ((mul) * arr[i]))
+
+#define INV_MSAT(arr, mul, i, isNull) ( \
+    ((tmpMs = AMUL(arr, mul, i, isNull)) == 0.0) ? 0.0 : (1.0 / tmpMs))
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(pc.N)) return;
+
+    float Exx = AMUL(exx_, pc.exx_mul, i, pc.ExxNull);
+    float Eyy = AMUL(eyy_, pc.eyy_mul, i, pc.EyyNull);
+    float Ezz = AMUL(ezz_, pc.ezz_mul, i, pc.EzzNull);
+
+    float Exy = AMUL(exy_, pc.exy_mul, i, pc.ExyNull);
+    float Eyx = Exy;
+    float Exz = AMUL(exz_, pc.exz_mul, i, pc.ExzNull);
+    float Ezx = Exz;
+    float Eyz = AMUL(eyz_, pc.eyz_mul, i, pc.EyzNull);
+    float Ezy = Eyz;
+
+    float tmpMs;
+    float invMs = INV_MSAT(Ms_, pc.Ms_mul, i, pc.MsNull);
+
+    float B1 = AMUL(B1_, pc.B1_mul, i, pc.B1Null) * invMs;
+    float B2 = AMUL(B2_, pc.B2_mul, i, pc.B2Null) * invMs;
+
+    vec3 m = vec3(mx[i], my[i], mz[i]);
+
+    Bx[i] += -2.0 * (B1 * m.x * Exx + B2 * (m.y * Exy + m.z * Exz));
+    By[i] += -2.0 * (B1 * m.y * Eyy + B2 * (m.x * Eyx + m.z * Eyz));
+    Bz[i] += -2.0 * (B1 * m.z * Ezz + B2 * (m.x * Ezx + m.y * Ezy));
+}

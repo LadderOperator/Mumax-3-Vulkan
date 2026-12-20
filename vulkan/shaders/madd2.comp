@@ -1,0 +1,23 @@
+// Vulkan compute port of mumax3 cuda/madd2.cu
+// Original CUDA kernel: dst[i] = fac1*src1[i] + fac2*src2[i]
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufDst  { float dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufSrc1 { float src1[]; };
+layout(set = 0, binding = 2, std430) buffer BufSrc2 { float src2[]; };
+
+layout(push_constant) uniform PC {
+    float fac1;
+    float fac2;
+    int   N;
+} pc;
+
+void main() {
+    // CUDA: i = (blockIdx.y*gridDim.x + blockIdx.x)*blockDim.x + threadIdx.x
+    // Vulkan: linear global invocation id — same semantics
+    uint i = gl_GlobalInvocationID.x;
+    if (i < uint(pc.N)) {
+        dst[i] = pc.fac1 * src1[i] + pc.fac2 * src2[i];
+    }
+}

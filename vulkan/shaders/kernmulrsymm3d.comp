@@ -1,0 +1,86 @@
+// Vulkan compute port of mumax3 cuda/kernmulrsymm3d.cu
+//
+// 3D micromagnetic kernel multiplication, exploiting the kernel's symmetry:
+//
+//   |Mx'|   |Kxx Kxy Kxz|   |Mx|
+//   |My'| = |Kxy Kyy Kyz| * |My|
+//   |Mz'|   |Kxz Kyz Kzz|   |Mz|
+//
+// The kernel is stored only for the first quadrant in y and z and mirrored:
+//   iy > Ny/2  ->  iy = Ny-iy,  flips signYZ and signXY
+//   iz > Nz/2  ->  iz = Nz-iz,  flips signYZ and signXZ
+// so Kyz picks up signYZ*signXY... in fact exactly one of the two flips applies
+// to each off-diagonal term, matching the source.
+//
+// Storage layout: the m arrays are interleaved complex over the FULL (Nx,Ny,Nz)
+// grid; the kernel arrays are real over (Nx, Ny/2+1, Nz) with the z stride
+// (Ny/2+1)*Nx, exactly as `(iz*(Ny/2+1) + iy)*Nx + ix` in the source.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufMx { float fftMx[]; }; // in/out
+layout(set = 0, binding = 1, std430) buffer BufMy { float fftMy[]; }; // in/out
+layout(set = 0, binding = 2, std430) buffer BufMz { float fftMz[]; }; // in/out
+layout(set = 0, binding = 3, std430) buffer BufKxx { float fftKxx[]; };
+layout(set = 0, binding = 4, std430) buffer BufKyy { float fftKyy[]; };
+layout(set = 0, binding = 5, std430) buffer BufKzz { float fftKzz[]; };
+layout(set = 0, binding = 6, std430) buffer BufKyz { float fftKyz[]; };
+layout(set = 0, binding = 7, std430) buffer BufKxz { float fftKxz[]; };
+layout(set = 0, binding = 8, std430) buffer BufKxy { float fftKxy[]; };
+
+layout(push_constant) uniform PC {
+    int Nx; // 0
+    int Ny; // 4
+    int Nz; // 8
+} pc;
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    // fetch (complex) FFT'ed magnetization
+    int I = (id.z * pc.Ny + id.y) * pc.Nx + id.x;
+    int e = 2 * I;
+    float reMx = fftMx[e];
+    float imMx = fftMx[e + 1];
+    float reMy = fftMy[e];
+    float imMy = fftMy[e + 1];
+    float reMz = fftMz[e];
+    float imMz = fftMz[e + 1];
+
+    // minus signs are added to some elements if reconstructed from symmetry
+    float signYZ = 1.0;
+    float signXZ = 1.0;
+    float signXY = 1.0;
+
+    int iy = id.y;
+    int iz = id.z;
+    if (iy > pc.Ny / 2) {
+        iy = pc.Ny - iy;
+        signYZ = -signYZ;
+        signXY = -signXY;
+    }
+    if (iz > pc.Nz / 2) {
+        iz = pc.Nz - iz;
+        signYZ = -signYZ;
+        signXZ = -signXZ;
+    }
+
+    // fetch kernel element from the non-redundant part; Ny/2+1 because only
+    // half of y is stored.
+    I = (iz * (pc.Ny / 2 + 1) + iy) * pc.Nx + id.x;
+    float Kxx = fftKxx[I];
+    float Kyy = fftKyy[I];
+    float Kzz = fftKzz[I];
+    float Kyz = fftKyz[I] * signYZ;
+    float Kxz = fftKxz[I] * signXZ;
+    float Kxy = fftKxy[I] * signXY;
+
+    // m * K, overwriting m with the result.
+    fftMx[e]     = reMx * Kxx + reMy * Kxy + reMz * Kxz;
+    fftMx[e + 1] = imMx * Kxx + imMy * Kxy + imMz * Kxz;
+    fftMy[e]     = reMx * Kxy + reMy * Kyy + reMz * Kyz;
+    fftMy[e + 1] = imMx * Kxy + imMy * Kyy + imMz * Kyz;
+    fftMz[e]     = reMx * Kxz + reMy * Kyz + reMz * Kzz;
+    fftMz[e + 1] = imMx * Kxz + imMy * Kyz + imMz * Kzz;
+}

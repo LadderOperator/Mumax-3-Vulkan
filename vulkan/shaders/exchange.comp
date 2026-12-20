@@ -1,0 +1,139 @@
+// Vulkan compute port of mumax3 cuda/exchange.cu :: addexchange
+// Faithful 1:1 port of the 6-neighbour exchange stencil.
+//
+// Deviations (documented):
+//  - `regions` is uint8 in mumax; here we read individual bytes out of a
+//    uint-word storage buffer via regAt() (little-endian; universal on Vulkan HW).
+//  - CUDA NULL pointers (Ms_) cannot exist as Vulkan SSBOs, so a push-constant
+//    flag `msNull` emulates the `arr == NULL` branch of amul()/inv_Msat().
+//  - aLUT2d is always indexed directly in the CUDA kernel (never NULL), so it is
+//    always bound here.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufBx  { float Bx[];  };
+layout(set = 0, binding = 1, std430) buffer BufBy  { float By[];  };
+layout(set = 0, binding = 2, std430) buffer BufBz  { float Bz[];  };
+layout(set = 0, binding = 3, std430) buffer BufMx  { float mx[];  };
+layout(set = 0, binding = 4, std430) buffer BufMy  { float my[];  };
+layout(set = 0, binding = 5, std430) buffer BufMz  { float mz[];  };
+layout(set = 0, binding = 6, std430) buffer BufMs  { float Ms_[]; }; // dummy when msNull==1
+layout(set = 0, binding = 7, std430) buffer BufLUT { float aLUT2d[]; };
+layout(set = 0, binding = 8, std430) buffer BufReg { uint  regions[]; }; // packed bytes
+
+layout(push_constant) uniform PC {
+    float Ms_mul;   // 0
+    float wx;       // 4
+    float wy;       // 8
+    float wz;       // 12
+    int   Nx;       // 16
+    int   Ny;       // 20
+    int   Nz;       // 24
+    uint  PBC;      // 28  bit0=x bit1=y bit2=z
+    uint  msNull;   // 32  1 => Ms_ pointer was NULL
+} pc;
+
+// --- stencil.h helpers ---
+uint MOD(int n, int M) { return uint(((n % M) + M) % M); }
+bool PBCx() { return (pc.PBC & 1u) != 0u; }
+bool PBCy() { return (pc.PBC & 2u) != 0u; }
+bool PBCz() { return (pc.PBC & 4u) != 0u; }
+int  hclampx(int ix) { return PBCx() ? int(MOD(ix, pc.Nx)) : min(ix, pc.Nx - 1); }
+int  lclampx(int ix) { return PBCx() ? int(MOD(ix, pc.Nx)) : max(ix, 0); }
+int  hclampy(int iy) { return PBCy() ? int(MOD(iy, pc.Ny)) : min(iy, pc.Ny - 1); }
+int  lclampy(int iy) { return PBCy() ? int(MOD(iy, pc.Ny)) : max(iy, 0); }
+int  hclampz(int iz) { return PBCz() ? int(MOD(iz, pc.Nz)) : min(iz, pc.Nz - 1); }
+int  lclampz(int iz) { return PBCz() ? int(MOD(iz, pc.Nz)) : max(iz, 0); }
+int  idx(int ix, int iy, int iz) { return (iz * pc.Ny + iy) * pc.Nx + ix; }
+
+// --- exchange.h ---
+int symidx(int i, int j) {
+    return (j <= i) ? (i * (i + 1)) / 2 + j : (j * (j + 1)) / 2 + i;
+}
+
+// --- float3.h / amul.h ---
+float dot3(vec3 a) { return dot(a, a); }
+bool  is0(vec3 m)  { return dot(m, m) == 0.0; }
+
+// read byte i from the packed regions buffer (little-endian)
+uint regAt(uint i) { return (regions[i >> 2] >> ((i & 3u) << 3)) & 0xFFu; }
+
+// amul: (arr==NULL) ? mul : mul*arr[i]
+float amulMs(int i) {
+    return (pc.msNull == 1u) ? pc.Ms_mul : pc.Ms_mul * Ms_[i];
+}
+// inv_Msat
+float inv_Msat(int i) {
+    float ms = amulMs(i);
+    return (ms == 0.0) ? 0.0 : 1.0 / ms;
+}
+
+void main() {
+    int ix = int(gl_GlobalInvocationID.x);
+    int iy = int(gl_GlobalInvocationID.y);
+    int iz = int(gl_GlobalInvocationID.z);
+    if (ix >= pc.Nx || iy >= pc.Ny || iz >= pc.Nz) return;
+
+    int I = idx(ix, iy, iz);
+    vec3 m0 = vec3(mx[I], my[I], mz[I]);
+    if (is0(m0)) return;
+
+    uint r0 = regAt(uint(I));
+    vec3 B = vec3(0.0);
+
+    int i_; uint rn; vec3 m_; float a__;
+
+    // left neighbor
+    i_ = idx(lclampx(ix - 1), iy, iz);
+    m_ = vec3(mx[i_], my[i_], mz[i_]);
+    m_ = (is0(m_)) ? m0 : m_;
+    rn = regAt(uint(i_));
+    a__ = aLUT2d[symidx(int(r0), int(rn))];
+    B += pc.wx * a__ * (m_ - m0);
+
+    // right neighbor
+    i_ = idx(hclampx(ix + 1), iy, iz);
+    m_ = vec3(mx[i_], my[i_], mz[i_]);
+    m_ = (is0(m_)) ? m0 : m_;
+    rn = regAt(uint(i_));
+    a__ = aLUT2d[symidx(int(r0), int(rn))];
+    B += pc.wx * a__ * (m_ - m0);
+
+    // back neighbor
+    i_ = idx(ix, lclampy(iy - 1), iz);
+    m_ = vec3(mx[i_], my[i_], mz[i_]);
+    m_ = (is0(m_)) ? m0 : m_;
+    rn = regAt(uint(i_));
+    a__ = aLUT2d[symidx(int(r0), int(rn))];
+    B += pc.wy * a__ * (m_ - m0);
+
+    // front neighbor
+    i_ = idx(ix, hclampy(iy + 1), iz);
+    m_ = vec3(mx[i_], my[i_], mz[i_]);
+    m_ = (is0(m_)) ? m0 : m_;
+    rn = regAt(uint(i_));
+    a__ = aLUT2d[symidx(int(r0), int(rn))];
+    B += pc.wy * a__ * (m_ - m0);
+
+    // vertical derivative only for 3D
+    if (pc.Nz != 1) {
+        i_ = idx(ix, iy, lclampz(iz - 1));
+        m_ = vec3(mx[i_], my[i_], mz[i_]);
+        m_ = (is0(m_)) ? m0 : m_;
+        rn = regAt(uint(i_));
+        a__ = aLUT2d[symidx(int(r0), int(rn))];
+        B += pc.wz * a__ * (m_ - m0);
+
+        i_ = idx(ix, iy, hclampz(iz + 1));
+        m_ = vec3(mx[i_], my[i_], mz[i_]);
+        m_ = (is0(m_)) ? m0 : m_;
+        rn = regAt(uint(i_));
+        a__ = aLUT2d[symidx(int(r0), int(rn))];
+        B += pc.wz * a__ * (m_ - m0);
+    }
+
+    float invMs = inv_Msat(I);
+    Bx[I] += B.x * invMs;
+    By[I] += B.y * invMs;
+    Bz[I] += B.z * invMs;
+}

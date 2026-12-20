@@ -1,3 +1,5 @@
+//go:build !vulkan
+
 package cu
 
 // This file implements loading of CUDA ptx modules

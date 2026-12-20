@@ -1,0 +1,16 @@
+#version 450
+// Zero-fill a float buffer. Vulkan counterpart of cuMemsetD32Async: the
+// dispatch is queue-ordered with the surrounding work (previous FFT writes,
+// the following pad kernel), so no host sync is needed. Used by the hot
+// demag-convolution path (zero1_async), where a host-side fill of mapped
+// memory would force a vkQueueWaitIdle per call.
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufDst { float dst[]; };
+
+layout(push_constant) uniform PC { uint n; } pc;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i < pc.n) dst[i] = 0.0;
+}

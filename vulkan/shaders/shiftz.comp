@@ -1,0 +1,38 @@
+// Vulkan compute port of mumax3 cuda/shiftz.cu
+//
+// Shifts dst by sh cells along Z. Out-of-range cells take clampLo (back) or clampHi (front).
+//
+// Index convention matches mumax3's idx(ix,iy,iz) = ix + Nx*(iy + Ny*iz).
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufDst { float dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufSrc { float src[]; };
+layout(push_constant) uniform PC {
+    int   Nx;     // 0
+    int   Ny;     // 4
+    int   Nz;     // 8
+    int   sh;     // 12  shift amount (signed)
+    float clampLo;// 16  low edge value
+    float clampHi;// 20  high edge value
+} pc;
+
+int idx(int x, int y, int z) { return x + pc.Nx * (y + pc.Ny * z); }
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+    int s2 = id.z - pc.sh;
+    float newval;
+    if (s2 < 0) {
+        newval = pc.clampLo;
+    } else if (s2 >= pc.Nz) {
+        newval = pc.clampHi;
+    } else {
+        ivec3 o = id;
+        o.z = s2;
+        newval = src[idx(o.x, o.y, o.z)];
+    }
+
+    dst[idx(id.x, id.y, id.z)] = newval;
+}

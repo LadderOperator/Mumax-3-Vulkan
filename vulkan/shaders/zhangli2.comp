@@ -1,0 +1,146 @@
+// Vulkan compute port of mumax3 cuda/zhangli2.cu
+//
+// Zhang-Li torque: the (u . grad) m contribution to the spin torque.
+//
+//   b     = (1/Ms) * PREFAC / (1 + xi^2)
+//   J     = pol * (jx, jy, jz)                       (each through amul)
+//   hspin = (b/cx)*Jx*(d/dx)m + (b/cy)*Jy*(d/dy)m + (b/cz)*Jz*(d/dz)m
+//   torque = -1/(1+a^2) * ( (1+xi*a) m x (m x hspin) + (xi-a) m x hspin )
+//
+// ACCUMULATES into tx/ty/tz.
+//
+// Documented deviations from the CUDA source:
+//
+//  1. PREFAC = MUB / (2 * QE * GAMMA0) is a compile-time double expression in
+//     CUDA, so `invMs * PREFAC` is evaluated in double and rounded once.
+//     GLSL has no portable double in a compute shader, so the host computes the
+//     constant in float64 and passes it as a push constant. That is one extra
+//     rounding of the CONSTANT only (~6e-8 relative), not of the arithmetic.
+//     The reference implementation uses the identical float32 value, so the
+//     comparison isolates float32 behaviour from the constant.
+//
+//  2. amul()/vmul() take a NULL pointer to mean "use the scalar instead".
+//     Vulkan cannot bind a NULL SSBO, so every optional array carries a Null
+//     flag in the push block — the convention uniaxialanisotropy2.comp already
+//     established.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufTx { float tx[]; }; // += not =
+layout(set = 0, binding = 1, std430) buffer BufTy { float ty[]; };
+layout(set = 0, binding = 2, std430) buffer BufTz { float tz[]; };
+layout(set = 0, binding = 3, std430) buffer BufMx { float mx[]; };
+layout(set = 0, binding = 4, std430) buffer BufMy { float my[]; };
+layout(set = 0, binding = 5, std430) buffer BufMz { float mz[]; };
+layout(set = 0, binding = 6, std430) buffer BufMs { float Ms_[]; };
+layout(set = 0, binding = 7, std430) buffer BufJx { float jx_[]; };
+layout(set = 0, binding = 8, std430) buffer BufJy { float jy_[]; };
+layout(set = 0, binding = 9, std430) buffer BufJz { float jz_[]; };
+layout(set = 0, binding = 10, std430) buffer BufA { float alpha_[]; };
+layout(set = 0, binding = 11, std430) buffer BufXi { float xi_[]; };
+layout(set = 0, binding = 12, std430) buffer BufP { float pol_[]; };
+
+layout(push_constant) uniform PC {
+    float Ms_mul;      // 0
+    float jx_mul;      // 4
+    float jy_mul;      // 8
+    float jz_mul;      // 12
+    float alpha_mul;   // 16
+    float xi_mul;      // 20
+    float pol_mul;     // 24
+    float cx;          // 28
+    float cy;          // 32
+    float cz;          // 36
+    int   Nx;          // 40
+    int   Ny;          // 44
+    int   Nz;          // 48
+    uint  PBC;         // 52
+    uint  MsNull;      // 56
+    uint  JxNull;      // 60
+    uint  JyNull;      // 64
+    uint  JzNull;      // 68
+    uint  AlphaNull;   // 72
+    uint  XiNull;      // 76
+    uint  PolNull;     // 80
+    float prefac;      // 84
+} pc;
+
+#define AMUL(arr, mul, i, isNull) \
+    ((isNull == 1u) ? (mul) : ((mul) * arr[i]))
+
+// inv_Msat from amul.h: 0 when Msat == 0. A macro rather than a function for
+// the same reason AMUL is one: GLSL forbids passing an unsized SSBO array to a
+// function parameter.
+#define INV_MSAT(arr, mul, i, isNull) ( \
+    ((tmpMs = AMUL(arr, mul, i, isNull)) == 0.0) ? 0.0 : (1.0 / tmpMs))
+
+#define PBCx() ((pc.PBC & 1u) != 0u)
+#define PBCy() ((pc.PBC & 2u) != 0u)
+#define PBCz() ((pc.PBC & 4u) != 0u)
+
+uint MOD(int n, int M) { return uint(((n % M) + M) % M); }
+
+int hclampx_(int v) { return PBCx() ? int(MOD(v, pc.Nx)) : min(v, pc.Nx - 1); }
+int lclampx_(int v) { return PBCx() ? int(MOD(v, pc.Nx)) : max(v, 0); }
+int hclampy_(int v) { return PBCy() ? int(MOD(v, pc.Ny)) : min(v, pc.Ny - 1); }
+int lclampy_(int v) { return PBCy() ? int(MOD(v, pc.Ny)) : max(v, 0); }
+int hclampz_(int v) { return PBCz() ? int(MOD(v, pc.Nz)) : min(v, pc.Nz - 1); }
+int lclampz_(int v) { return PBCz() ? int(MOD(v, pc.Nz)) : max(v, 0); }
+
+int idx(int ix, int iy, int iz) {
+    return (iz * pc.Ny + iy) * pc.Nx + ix;
+}
+
+// deltax/deltay/deltaz from zhangli2.cu. Note these are plain central
+// differences of the raw components with NO is0 guard and NO clamping of the
+// result — the CUDA reads neighbours unconditionally.
+#define DELTAX(ARR) \
+    (ARR[idx(hclampx_(ix + 1), iy, iz)] - ARR[idx(lclampx_(ix - 1), iy, iz)])
+#define DELTAY(ARR) \
+    (ARR[idx(ix, hclampy_(iy + 1), iz)] - ARR[idx(ix, lclampy_(iy - 1), iz)])
+#define DELTAZ(ARR) \
+    (ARR[idx(ix, iy, hclampz_(iz + 1))] - ARR[idx(ix, iy, lclampz_(iz - 1))])
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    int ix = id.x, iy = id.y, iz = id.z;
+    if (ix >= pc.Nx || iy >= pc.Ny || iz >= pc.Nz) return;
+
+    int i = idx(ix, iy, iz);
+    float tmpMs;
+
+    float alpha = AMUL(alpha_, pc.alpha_mul, i, pc.AlphaNull);
+    float xi    = AMUL(xi_,    pc.xi_mul,    i, pc.XiNull);
+    float pol   = AMUL(pol_,   pc.pol_mul,   i, pc.PolNull);
+    float invMs = INV_MSAT(Ms_, pc.Ms_mul, i, pc.MsNull);
+    float b = invMs * pc.prefac / (1.0 + xi * xi);
+
+    // J = pol * vmul(jx_, jy_, jz_, ...)
+    vec3 J = pol * vec3(
+        AMUL(jx_, pc.jx_mul, i, pc.JxNull),
+        AMUL(jy_, pc.jy_mul, i, pc.JyNull),
+        AMUL(jz_, pc.jz_mul, i, pc.JzNull));
+
+    vec3 hspin = vec3(0.0);
+    if (J.x != 0.0) {
+        hspin += (b / pc.cx) * J.x *
+                 vec3(DELTAX(mx), DELTAX(my), DELTAX(mz));
+    }
+    if (J.y != 0.0) {
+        hspin += (b / pc.cy) * J.y *
+                 vec3(DELTAY(mx), DELTAY(my), DELTAY(mz));
+    }
+    if (J.z != 0.0) {
+        hspin += (b / pc.cz) * J.z *
+                 vec3(DELTAZ(mx), DELTAZ(my), DELTAZ(mz));
+    }
+
+    vec3 m = vec3(mx[i], my[i], mz[i]);
+    vec3 torque = (-1.0 / (1.0 + alpha * alpha)) * (
+                      (1.0 + xi * alpha) * cross(m, cross(m, hspin))
+                    + (xi - alpha) * cross(m, hspin));
+
+    tx[i] += torque.x;
+    ty[i] += torque.y;
+    tz[i] += torque.z;
+}

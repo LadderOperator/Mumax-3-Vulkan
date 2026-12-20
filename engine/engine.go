@@ -59,7 +59,9 @@ func Close() {
 	if bibfile != nil {
 		bibfile.Close()
 	}
-	if *Flag_sync {
+	// Timer breakdown: on with -sync, or via MUMAX3_VK_TIMERS=1 for
+	// normal-mode profiling (the Vulkan backend's dispatch/sync/copy timers).
+	if *Flag_sync || os.Getenv("MUMAX3_VK_TIMERS") != "" {
 		timer.Print(os.Stdout)
 	}
 

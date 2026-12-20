@@ -1,0 +1,41 @@
+// Vulkan compute port of mumax3 cuda/resize.cu
+//
+// Area-average downsampling on one layer: each destination cell averages a
+// scalex x scaley block of the source. Source stride (layer*Sy + j)*Sx + k,
+// destination stride iy*Dx + ix.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufD { float dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufS { float src[]; };
+
+layout(push_constant) uniform PC {
+    int Dx;     // 0
+    int Dy;     // 4
+    int Dz;     // 8   unused by the CUDA kernel; kept for layout parity
+    int Sx;     // 12
+    int Sy;     // 16
+    int Sz;     // 20  unused
+    int layer;  // 24
+    int scalex; // 28
+    int scaley; // 32
+} pc;
+
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID);
+    if (id.x >= pc.Dx || id.y >= pc.Dy) return;
+
+    float sum = 0.0;
+    float n = 0.0;
+    for (int J = 0; J < pc.scaley; J++) {
+        int j2 = id.y * pc.scaley + J;
+        for (int K = 0; K < pc.scalex; K++) {
+            int k2 = id.x * pc.scalex + K;
+            if (j2 < pc.Sy && k2 < pc.Sx) {
+                sum += src[(pc.layer * pc.Sy + j2) * pc.Sx + k2];
+                n += 1.0;
+            }
+        }
+    }
+    dst[id.y * pc.Dx + id.x] = sum / n;
+}

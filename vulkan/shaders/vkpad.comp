@@ -1,0 +1,42 @@
+// vkpad.comp — scatter packed real data into the H(Y)-padded layout that
+// VkFFT's in-place R2C expects (the Hs-Nx tail of every row is zeroed,
+// matching the host-side path this replaces bit-for-bit).
+//
+// Layout (X fastest, as in cuda/vk_fft.go):
+//   src (packed):  src[x + y*Nx        + z*Nx*Ny]
+//   dst (padded):  dst[x + y*Hs        + z*Hs*Ny]      Hs = 2*(Nx/2+1)
+//
+// Bindings: 0 = src (packed), 1 = dst (padded). Push: Nx, Ny, Nz, Hs.
+// Dispatch covers Hs*Ny*Nz threads (one per padded element) so the tail is
+// explicitly zeroed.
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufSrc { float src[]; };
+layout(set = 0, binding = 1, std430) buffer BufDst { float dst[]; };
+
+layout(push_constant) uniform PC {
+    int Nx;
+    int Ny;
+    int Nz;
+    int Hs;
+} pc;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uint Hs  = uint(pc.Hs);
+    uint Ny  = uint(pc.Ny);
+    uint Nx  = uint(pc.Nx);
+    uint total = Hs * Ny * uint(pc.Nz);
+    if (i >= total) return;
+
+    uint x = i % Hs;
+    uint y = (i / Hs) % Ny;
+    uint z = i / (Hs * Ny);
+
+    if (x < Nx) {
+        dst[i] = src[x + y * Nx + z * Nx * Ny];
+    } else {
+        dst[i] = 0.0;
+    }
+}

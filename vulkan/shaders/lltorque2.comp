@@ -1,0 +1,48 @@
+// Vulkan compute port of mumax3 cuda/lltorque2.cu
+//
+// Landau-Lifshitz torque:
+//   torque = -1/(1+a^2) * ( m x H + a * m x (m x H) )
+//
+// Note this ASSIGNS tx/ty/tz (does not accumulate), unlike the anisotropy
+// kernels which add into B.
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufTx { float tx[]; };  // = not +=
+layout(set = 0, binding = 1, std430) buffer BufTy { float ty[]; };
+layout(set = 0, binding = 2, std430) buffer BufTz { float tz[]; };
+layout(set = 0, binding = 3, std430) buffer BufMx { float mx[]; };
+layout(set = 0, binding = 4, std430) buffer BufMy { float my[]; };
+layout(set = 0, binding = 5, std430) buffer BufMz { float mz[]; };
+layout(set = 0, binding = 6, std430) buffer BufHx { float hx[]; };
+layout(set = 0, binding = 7, std430) buffer BufHy { float hy[]; };
+layout(set = 0, binding = 8, std430) buffer BufHz { float hz[]; };
+layout(set = 0, binding = 9, std430) buffer BufA  { float alpha_[]; }; // dummy when AlphaNull
+
+layout(push_constant) uniform PC {
+    float alpha_mul;  // 0
+    int   N;          // 4
+    uint  AlphaNull;  // 8
+} pc;
+
+// See uniaxialanisotropy2.comp: a macro, not a function, because GLSL forbids
+// dynamic indexing of an SSBO passed as a function parameter.
+#define AMUL(arr, mul, i, isNull) \
+    ((isNull == 1u) ? (mul) : ((mul) * arr[i]))
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(pc.N)) return;
+
+    vec3 m = vec3(mx[i], my[i], mz[i]);
+    vec3 H = vec3(hx[i], hy[i], hz[i]);
+    float alpha = AMUL(alpha_, pc.alpha_mul, i, pc.AlphaNull);
+
+    vec3 mxH = cross(m, H);
+    float gilb = -1.0 / (1.0 + alpha * alpha);
+    vec3 torque = gilb * (mxH + alpha * cross(m, mxH));
+
+    tx[i] = torque.x;
+    ty[i] = torque.y;
+    tz[i] = torque.z;
+}

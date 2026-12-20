@@ -1,0 +1,53 @@
+// Vulkan compute port of mumax3 cuda/shiftedgecarryx.cu
+//
+// Shifts one component of a vector field by sh cells along X. Unlike shiftx,
+// the new edge value CARRIES the current edge value rather than a constant.
+//
+// The extra guard matters: at an edge, if the whole vector (src, othercomp,
+// anothercomp) is zero at that edge cell, the clamp value is used instead.
+// Without it the magnetisation could be set to (0,0,0) inside the geometry,
+// which is physically invalid. The .cu source documents this explicitly.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufDst   { float dst[];   };
+layout(set = 0, binding = 1, std430) buffer BufSrc   { float src[];   };
+layout(set = 0, binding = 2, std430) buffer BufOther { float other[]; };
+layout(set = 0, binding = 3, std430) buffer BufAno   { float ano[];   };
+
+layout(push_constant) uniform PC {
+    int   Nx;      // 0
+    int   Ny;      // 4
+    int   Nz;      // 8
+    int   sh;      // 12
+    float clampLo; // 16
+    float clampHi; // 20
+} pc;
+
+int idx(int x, int y, int z) { return x + pc.Nx * (y + pc.Ny * z); }
+
+// A vector cell counts as zero only if all three components are zero.
+bool isZeroVec(int x, int y, int z) {
+    int i = idx(x, y, z);
+    return src[i] == 0.0 && other[i] == 0.0 && ano[i] == 0.0;
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    int sx = id.x - pc.sh;
+    float newval;
+    if (sx < 0) {
+        // left edge: carry column 0
+        newval = src[idx(0, id.y, id.z)];
+        if (isZeroVec(0, id.y, id.z)) newval = pc.clampLo;
+    } else if (sx >= pc.Nx) {
+        // right edge: carry column Nx-1
+        newval = src[idx(pc.Nx - 1, id.y, id.z)];
+        if (isZeroVec(pc.Nx - 1, id.y, id.z)) newval = pc.clampHi;
+    } else {
+        newval = src[idx(sx, id.y, id.z)];
+    }
+    dst[idx(id.x, id.y, id.z)] = newval;
+}

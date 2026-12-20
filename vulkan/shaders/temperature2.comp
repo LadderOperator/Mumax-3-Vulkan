@@ -1,0 +1,52 @@
+// Vulkan compute port of mumax3 cuda/temperature2.cu
+//
+// Thermal noise term:
+//   B[i] = noise[i] * sqrt(kB2_VgammaDt * alpha * temp / Msat)
+// Note this ASSIGNS (B[i] =), it does not accumulate — unlike the anisotropy
+// kernels, so B must not be pre-filled.
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufB     { float B[]; };
+layout(set = 0, binding = 1, std430) buffer BufNoise { float noise[]; };
+layout(set = 0, binding = 2, std430) buffer BufMs    { float Ms_[]; };    // dummy when MsNull
+layout(set = 0, binding = 3, std430) buffer BufTemp  { float temp_[]; };  // dummy when TempNull
+layout(set = 0, binding = 4, std430) buffer BufAlpha { float alpha_[]; }; // dummy when AlphaNull
+
+layout(push_constant) uniform PC {
+    float kB2_VgammaDt;  // 0
+    float Ms_mul;        // 4
+    float temp_mul;      // 8
+    float alpha_mul;     // 12
+    int   N;             // 16
+    uint  MsNull;        // 20
+    uint  TempNull;      // 24
+    uint  AlphaNull;     // 28
+} pc;
+
+// --- mumax3 amul()/inv_Msat() emulation ---
+//
+// CUDA:   amul(arr, mul, i) = (arr == NULL) ? mul : mul * arr[i]
+// Vulkan cannot bind a NULL storage buffer, so each optional array gets a
+// push-constant Null flag. Same convention as exchange.comp.
+//
+// These are macros, not functions: GLSL forbids dynamically indexing an SSBO
+// passed as a function parameter, so the access has to be textually substituted
+// at each call site.
+#define AMUL(arr, mul, i, isNull) \
+    ((isNull == 1u) ? (mul) : ((mul) * arr[i]))
+
+#define INV_MSAT(Ms, MsMul, i, isNull) ( \
+    ((tmpMs = AMUL(Ms, MsMul, i, isNull)) == 0.0) ? 0.0 : (1.0 / tmpMs))
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(pc.N)) return;
+
+    float tmpMs;
+    float invMs = INV_MSAT(Ms_, pc.Ms_mul, i, pc.MsNull);
+    float temp  = AMUL(temp_,  pc.temp_mul,  i, pc.TempNull);
+    float alpha = AMUL(alpha_, pc.alpha_mul, i, pc.AlphaNull);
+
+    B[i] = noise[i] * sqrt(pc.kB2_VgammaDt * alpha * temp * invMs);
+}

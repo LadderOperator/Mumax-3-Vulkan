@@ -1,0 +1,499 @@
+// Package vulkan is a Vulkan backend of mumax3's cu (CUDA driver)
+// interface, so the simulator can run on AMD/Intel/Apple GPUs.
+//
+// This cut covers the memory layer. On unified-memory devices (APUs such as
+// AMD Strix Halo) buffers are allocated DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT
+// and transferred by direct mapping; on discrete GPUs a staging path will be
+// added later. Kernel dispatch comes after this.
+package vulkan
+
+/*
+#cgo CFLAGS: -I/home/escience/local/usr/include
+#cgo LDFLAGS: -L/home/escience/local/lib -lvulkan
+#include <vulkan/vulkan.h>
+#include <string.h>
+#include <stdlib.h>
+*/
+import "C"
+import (
+	"fmt"
+	"os"
+	"runtime"
+	"strconv"
+	"sync"
+	"unsafe"
+
+	"github.com/mumax/3/timer"
+)
+
+// MUMAX3_VK_SYNC_TRACE=n: print n stack traces at Device.Sync (diagnostic).
+var (
+	syncTraceMu   sync.Mutex
+	syncTraceLeft = -1 // <0: disabled; set from env on first Sync
+)
+
+// Device is a Vulkan logical device + compute queue.
+type Device struct {
+	inst     C.VkInstance
+	phys     C.VkPhysicalDevice
+	dev      C.VkDevice
+	queue    C.VkQueue
+	qfam     C.uint
+	pool     C.VkCommandPool
+	memProps C.VkPhysicalDeviceMemoryProperties
+	name     string
+
+	// hasAtomicFloat reports whether VK_EXT_shader_atomic_float was enabled,
+	// which reducesum/reducedot need for float atomicAdd.
+	hasAtomicFloat bool
+
+	// --- pipelined-dispatch ring (see dispatch.go) ---
+	// Dispatches are submitted asynchronously and tracked by a ring of
+	// command buffers + fences; a slot is only reused after its fence has
+	// signalled. This removes the per-dispatch command-buffer/descriptor
+	// allocation and the per-dispatch vkQueueWaitIdle that used to drain the
+	// GPU after every kernel.
+	ringN     int
+	ringIdx   int
+	ringCmds  []C.VkCommandBuffer
+	ringFence []C.VkFence
+	ringPend  []bool
+	ringMu    sync.Mutex
+
+	// C-memory slots shared by every submission (cgo pointer rule: structs
+	// that carry pointer members live in C memory). cmdHandles[i] holds the
+	// ring command buffer of slot i; submitInfo[i] is a pre-built
+	// VkSubmitInfo referencing it; waitSlot is a scratch fence handle for
+	// vkWaitForFences/vkResetFences.
+	cmdHandles unsafe.Pointer
+	submitInfo unsafe.Pointer
+	waitSlot   unsafe.Pointer
+}
+
+// ringSize is the number of in-flight dispatch slots. A burst longer than
+// this throttles by waiting on the oldest fence — natural backpressure.
+const ringSize = 64
+
+// HasAtomicFloat reports whether float atomicAdd on storage buffers is
+// available on this device.
+func (d *Device) HasAtomicFloat() bool { return d.hasAtomicFloat }
+
+// New initializes Vulkan and selects a GPU (discrete > integrated, skips CPU).
+func New() (*Device, error) {
+	d := &Device{}
+
+	var ci C.VkInstanceCreateInfo
+	ci.sType = C.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
+	if r := C.vkCreateInstance(&ci, nil, &d.inst); r != C.VK_SUCCESS {
+		return nil, fmt.Errorf("vkCreateInstance: %d", int32(r))
+	}
+
+	var n C.uint32_t
+	C.vkEnumeratePhysicalDevices(d.inst, &n, nil)
+	if n == 0 {
+		return nil, fmt.Errorf("no Vulkan physical devices")
+	}
+	phys := make([]C.VkPhysicalDevice, n)
+	C.vkEnumeratePhysicalDevices(d.inst, &n, &phys[0])
+
+	d.phys = pickGPU(phys)
+	if d.phys == nil {
+		return nil, fmt.Errorf("no GPU physical device (only CPU rasterizer?)")
+	}
+	var props C.VkPhysicalDeviceProperties
+	C.vkGetPhysicalDeviceProperties(d.phys, &props)
+	d.name = C.GoString(&props.deviceName[0])
+
+	// queue family supporting COMPUTE
+	var nq C.uint32_t
+	C.vkGetPhysicalDeviceQueueFamilyProperties(d.phys, &nq, nil)
+	qs := make([]C.VkQueueFamilyProperties, nq)
+	C.vkGetPhysicalDeviceQueueFamilyProperties(d.phys, &nq, &qs[0])
+	d.qfam = ^C.uint(0)
+	for i := range qs {
+		if qs[i].queueFlags&C.VK_QUEUE_COMPUTE_BIT != 0 {
+			d.qfam = C.uint(i)
+			break
+		}
+	}
+	if d.qfam == ^C.uint(0) {
+		return nil, fmt.Errorf("no compute queue family on %s", d.name)
+	}
+
+	// --- optional device extensions ---
+	// Vulkan features are opt-in: a shader doing float atomicAdd will not run
+	// unless VK_EXT_shader_atomic_float is both supported by the GPU and
+	// enabled here, with the matching feature struct set to VK_TRUE.
+	supported := d.supportedExtensions()
+
+	var afFeat *C.VkPhysicalDeviceShaderAtomicFloatFeaturesEXT
+	var extNames []*C.char
+	if supported["VK_EXT_shader_atomic_float"] {
+		// Ask the driver what it actually supports FIRST, then enable exactly
+		// that. Requesting an unsupported feature makes vkCreateDevice fail —
+		// and confusingly it reports VK_ERROR_EXTENSION_NOT_PRESENT (-8)
+		// rather than FEATURE_NOT_PRESENT, which sends you hunting for a typo
+		// in the extension name.
+		query := (*C.VkPhysicalDeviceShaderAtomicFloatFeaturesEXT)(
+			C.calloc(1, C.size_t(unsafe.Sizeof(C.VkPhysicalDeviceShaderAtomicFloatFeaturesEXT{}))))
+		defer C.free(unsafe.Pointer(query))
+		query.sType = C.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT
+		f2 := (*C.VkPhysicalDeviceFeatures2)(zalloc(sizeof[C.VkPhysicalDeviceFeatures2]()))
+		defer C.free(unsafe.Pointer(f2))
+		f2.sType = C.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2
+		f2.pNext = unsafe.Pointer(query)
+		C.vkGetPhysicalDeviceFeatures2(d.phys, f2)
+
+		afFeat = (*C.VkPhysicalDeviceShaderAtomicFloatFeaturesEXT)(
+			C.calloc(1, C.size_t(unsafe.Sizeof(C.VkPhysicalDeviceShaderAtomicFloatFeaturesEXT{}))))
+		defer C.free(unsafe.Pointer(afFeat))
+		afFeat.sType = C.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT
+		*afFeat = *query
+		extNames = append(extNames, C.CString("VK_EXT_shader_atomic_float"))
+	}
+	defer func() {
+		for _, e := range extNames {
+			C.free(unsafe.Pointer(e))
+		}
+	}()
+
+	// logical device + queue.
+	// These structs hold pointers, so they must live in C memory: cgo rejects a
+	// Go pointer whose target memory itself contains Go pointers.
+	cPrio := C.calloc(1, C.size_t(unsafe.Sizeof(C.float(0))))
+	cQInfo := (*C.VkDeviceQueueCreateInfo)(C.calloc(1, C.size_t(unsafe.Sizeof(C.VkDeviceQueueCreateInfo{}))))
+	cDCI := (*C.VkDeviceCreateInfo)(C.calloc(1, C.size_t(unsafe.Sizeof(C.VkDeviceCreateInfo{}))))
+	defer func() {
+		C.free(cPrio)
+		C.free(unsafe.Pointer(cQInfo))
+		C.free(unsafe.Pointer(cDCI))
+	}()
+	*(*C.float)(cPrio) = 1.0
+
+	cQInfo.sType = C.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO
+	cQInfo.queueFamilyIndex = d.qfam
+	cQInfo.queueCount = 1
+	cQInfo.pQueuePriorities = (*C.float)(cPrio)
+
+	cDCI.sType = C.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO
+	cDCI.queueCreateInfoCount = 1
+	cDCI.pQueueCreateInfos = cQInfo
+	if afFeat != nil {
+		cDCI.pNext = unsafe.Pointer(afFeat)
+		d.hasAtomicFloat = true
+	}
+	if len(extNames) > 0 {
+		cexts := zalloc(sizeof[*C.char]() * len(extNames))
+		defer C.free(cexts)
+		dst := unsafe.Slice((**C.char)(cexts), len(extNames))
+		for i, e := range extNames {
+			dst[i] = e
+		}
+		cDCI.enabledExtensionCount = C.uint32_t(len(extNames))
+		cDCI.ppEnabledExtensionNames = (**C.char)(cexts)
+	}
+	if r := C.vkCreateDevice(d.phys, cDCI, nil, &d.dev); r != C.VK_SUCCESS {
+		return nil, fmt.Errorf("vkCreateDevice: %d", int32(r))
+	}
+	C.vkGetDeviceQueue(d.dev, d.qfam, 0, &d.queue)
+
+	// command pool (used later for dispatches)
+	var pi C.VkCommandPoolCreateInfo
+	pi.sType = C.VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO
+	pi.flags = C.VK_COMMAND_POOL_CREATE_TRANSIENT_BIT
+	pi.queueFamilyIndex = d.qfam
+	if r := C.vkCreateCommandPool(d.dev, &pi, nil, &d.pool); r != C.VK_SUCCESS {
+		return nil, fmt.Errorf("vkCreateCommandPool: %d", int32(r))
+	}
+
+	C.vkGetPhysicalDeviceMemoryProperties(d.phys, &d.memProps)
+
+	if err := d.initRing(ringSize); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// initRing preallocates the dispatch ring: `n` command buffers, `n` binary
+// fences, and the C-memory submission slots. See Device.ringN.
+func (d *Device) initRing(n int) error {
+	d.ringN = n
+	d.ringCmds = make([]C.VkCommandBuffer, n)
+	d.ringFence = make([]C.VkFence, n)
+	d.ringPend = make([]bool, n)
+
+	// Command buffers: allocate all at once. The output handle array lives in
+	// C memory (it is a pointer argument), then gets copied into the Go ring.
+	tmp := C.malloc(C.size_t(n) * C.size_t(sizeof[C.VkCommandBuffer]()))
+	var cba C.VkCommandBufferAllocateInfo
+	cba.sType = C.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO
+	cba.commandPool = d.pool
+	cba.level = C.VK_COMMAND_BUFFER_LEVEL_PRIMARY
+	cba.commandBufferCount = C.uint32_t(n)
+	r := C.vkAllocateCommandBuffers(d.dev, &cba, (*C.VkCommandBuffer)(tmp))
+	copy(d.ringCmds[:], unsafe.Slice((*C.VkCommandBuffer)(tmp), n))
+	C.free(tmp)
+	if r != C.VK_SUCCESS {
+		return fmt.Errorf("vkAllocateCommandBuffers(ring): %d", int32(r))
+	}
+
+	var fci C.VkFenceCreateInfo
+	fci.sType = C.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
+	for i := range d.ringFence {
+		if r := C.vkCreateFence(d.dev, &fci, nil, &d.ringFence[i]); r != C.VK_SUCCESS {
+			return fmt.Errorf("vkCreateFence(ring): %d", int32(r))
+		}
+	}
+
+	// Per-slot command-buffer handles + submit infos, in C memory.
+	d.cmdHandles = C.calloc(1, C.size_t(n)*C.size_t(sizeof[C.VkCommandBuffer]()))
+	ch := unsafe.Slice((*C.VkCommandBuffer)(d.cmdHandles), n)
+	for i := range ch {
+		ch[i] = d.ringCmds[i]
+	}
+	d.submitInfo = C.calloc(1, C.size_t(n)*C.size_t(sizeof[C.VkSubmitInfo]()))
+	si := unsafe.Slice((*C.VkSubmitInfo)(d.submitInfo), n)
+	for i := range si {
+		si[i].sType = C.VK_STRUCTURE_TYPE_SUBMIT_INFO
+		si[i].commandBufferCount = 1
+		si[i].pCommandBuffers = (*C.VkCommandBuffer)(
+			unsafe.Add(d.cmdHandles, uintptr(i)*uintptr(sizeof[C.VkCommandBuffer]())))
+	}
+	d.waitSlot = C.calloc(1, C.size_t(sizeof[C.VkFence]()))
+	return nil
+}
+
+// Name returns the selected GPU's name.
+func (d *Device) Name() string { return d.name }
+
+// TotalMem returns the total size of the device-local memory heaps, in bytes.
+// On unified-memory devices this counts the shared RAM attributed to the GPU.
+func (d *Device) TotalMem() uint64 {
+	var total uint64
+	for i := C.uint32_t(0); i < d.memProps.memoryHeapCount; i++ {
+		if C.VkMemoryHeapFlags(d.memProps.memoryHeaps[i].flags)&C.VK_MEMORY_HEAP_DEVICE_LOCAL_BIT != 0 {
+			total += uint64(d.memProps.memoryHeaps[i].size)
+		}
+	}
+	return total
+}
+
+// supportedExtensions returns the set of device extension names the selected
+// GPU reports as available.
+func (d *Device) supportedExtensions() map[string]bool {
+	var n C.uint32_t
+	C.vkEnumerateDeviceExtensionProperties(d.phys, nil, &n, nil)
+	if n == 0 {
+		return nil
+	}
+	props := make([]C.VkExtensionProperties, n)
+	C.vkEnumerateDeviceExtensionProperties(d.phys, nil, &n, &props[0])
+	out := make(map[string]bool, n)
+	for i := range props {
+		out[C.GoString(&props[i].extensionName[0])] = true
+	}
+	return out
+}
+
+func pickGPU(phys []C.VkPhysicalDevice) C.VkPhysicalDevice {
+	var integrated C.VkPhysicalDevice
+	gotIntegrated := false
+	for _, p := range phys {
+		var pr C.VkPhysicalDeviceProperties
+		C.vkGetPhysicalDeviceProperties(p, &pr)
+		if pr.deviceType == C.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU {
+			return p
+		}
+		if pr.deviceType == C.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && !gotIntegrated {
+			integrated = p
+			gotIntegrated = true
+		}
+	}
+	return integrated
+}
+
+// findMemType returns a memory type index compatible with reqBits whose
+// propertyFlags include all of `want`. Falls back to the first compatible type.
+func (d *Device) findMemType(reqBits uint32, want C.VkMemoryPropertyFlags) C.uint {
+	for i := range d.memProps.memoryTypes {
+		f := d.memProps.memoryTypes[i].propertyFlags
+		if f&want == want && reqBits&(1<<uint(i)) != 0 {
+			return C.uint(i)
+		}
+	}
+	for i := range d.memProps.memoryTypes {
+		if reqBits&(1<<uint(i)) != 0 {
+			return C.uint(i)
+		}
+	}
+	return 0
+}
+
+// Buffer is a GPU-resident allocation.
+type Buffer struct {
+	handle C.VkBuffer
+	mem    C.VkDeviceMemory
+	// offset is where this buffer's data starts inside mem. It is zero for
+	// standalone allocations, but an Arena binds each block at some offset into
+	// one shared region, so copies must account for it.
+	offset uint64
+	// descOff is where the visible data starts inside the VkBuffer itself.
+	// It is zero for whole-block views; a sub-block view (MemPool.Bindable,
+	// used when a token points inside a block) sets it to the relative offset
+	// so shader bindings address the right data.
+	descOff uint64
+	size    uint64
+	dev     *Device
+
+	// arenaOwned marks a Buffer that is a view into an Arena rather than an
+	// independent allocation, so Free() must not destroy the underlying memory.
+	arenaOwned bool
+}
+
+// Alloc creates a buffer of `size` bytes.
+func (d *Device) Alloc(size uint64) (*Buffer, error) {
+	var ci C.VkBufferCreateInfo
+	ci.sType = C.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO
+	ci.size = C.VkDeviceSize(size)
+	ci.usage = C.VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+		C.VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+		C.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+		C.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT
+	ci.sharingMode = C.VK_SHARING_MODE_EXCLUSIVE
+
+	var buf C.VkBuffer
+	if r := C.vkCreateBuffer(d.dev, &ci, nil, &buf); r != C.VK_SUCCESS {
+		return nil, fmt.Errorf("vkCreateBuffer: %d", int32(r))
+	}
+
+	var req C.VkMemoryRequirements
+	C.vkGetBufferMemoryRequirements(d.dev, buf, &req)
+
+	// prefer unified memory (GPU-fast + host-mappable + coherent)
+	want := C.VkMemoryPropertyFlags(C.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+		C.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+		C.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
+	idx := d.findMemType(uint32(req.memoryTypeBits), want)
+
+	var mi C.VkMemoryAllocateInfo
+	mi.sType = C.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO
+	mi.allocationSize = req.size
+	mi.memoryTypeIndex = C.uint32_t(idx)
+
+	var mem C.VkDeviceMemory
+	if r := C.vkAllocateMemory(d.dev, &mi, nil, &mem); r != C.VK_SUCCESS {
+		C.vkDestroyBuffer(d.dev, buf, nil)
+		return nil, fmt.Errorf("vkAllocateMemory(size=%d,type=%d): %d", size, idx, int32(r))
+	}
+	if r := C.vkBindBufferMemory(d.dev, buf, mem, 0); r != C.VK_SUCCESS {
+		C.vkFreeMemory(d.dev, mem, nil)
+		C.vkDestroyBuffer(d.dev, buf, nil)
+		return nil, fmt.Errorf("vkBindBufferMemory: %d", int32(r))
+	}
+	return &Buffer{handle: buf, mem: mem, size: size, dev: d}, nil
+}
+
+// Free releases the buffer and its memory.
+func (b *Buffer) Free() {
+	if b == nil || b.dev == nil {
+		return
+	}
+	C.vkDestroyBuffer(b.dev.dev, b.handle, nil)
+	if !b.arenaOwned {
+		C.vkFreeMemory(b.dev.dev, b.mem, nil)
+	}
+	b.dev = nil
+}
+
+// Upload copies host data into the buffer (host -> device).
+func (d *Device) Upload(b *Buffer, data []byte) error {
+	if len(data) == 0 {
+		return nil
+	}
+	p, err := d.mapMem(b)
+	if err != nil {
+		return err
+	}
+	C.memcpy(p, unsafe.Pointer(&data[0]), C.size_t(len(data)))
+	C.vkUnmapMemory(d.dev, b.mem)
+	return nil
+}
+
+// Download copies the buffer back to a fresh host slice (device -> host).
+func (d *Device) Download(b *Buffer) ([]byte, error) {
+	out := make([]byte, b.size)
+	if len(out) == 0 {
+		return out, nil
+	}
+	p, err := d.mapMem(b)
+	if err != nil {
+		return nil, err
+	}
+	C.memcpy(unsafe.Pointer(&out[0]), p, C.size_t(len(out)))
+	C.vkUnmapMemory(d.dev, b.mem)
+	return out, nil
+}
+
+func (d *Device) mapMem(b *Buffer) (unsafe.Pointer, error) {
+	var p unsafe.Pointer
+	// Map the sub-range belonging to this buffer, not the whole allocation:
+	// Arena blocks live at non-zero offsets inside a shared region.
+	r := C.vkMapMemory(d.dev, b.mem, C.VkDeviceSize(b.offset), C.VkDeviceSize(b.size), 0, &p)
+	if r != C.VK_SUCCESS {
+		return nil, fmt.Errorf("vkMapMemory(offset=%d,size=%d): %d", b.offset, b.size, int32(r))
+	}
+	return p, nil
+}
+
+// Sync blocks until all queued device work is complete and resets the
+// dispatch ring. This is the single place the host waits for the GPU; every
+// host<->device transfer and every buffer free goes through it (directly or
+// via cuda.Sync), so asynchronous dispatches are always drained before their
+// results are observed or their memory is reused.
+func (d *Device) Sync() {
+	syncTraceMu.Lock()
+	if syncTraceLeft < 0 {
+		if v := os.Getenv("MUMAX3_VK_SYNC_TRACE"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil {
+				syncTraceLeft = n
+			}
+		}
+	}
+	if syncTraceLeft > 0 {
+		syncTraceLeft--
+		buf := make([]byte, 4096)
+		n := runtime.Stack(buf, false)
+		fmt.Fprintf(os.Stderr, "=== Sync trace (%d left) ===\n%s", syncTraceLeft, buf[:n])
+	}
+	syncTraceMu.Unlock()
+	timer.Start("vkSync")
+	C.vkQueueWaitIdle(d.queue)
+	d.ringMu.Lock()
+	for i := range d.ringFence {
+		*(*C.VkFence)(d.waitSlot) = d.ringFence[i]
+		C.vkResetFences(d.dev, 1, (*C.VkFence)(d.waitSlot))
+		d.ringPend[i] = false
+	}
+	d.ringIdx = 0
+	d.ringMu.Unlock()
+	timer.Stop("vkSync")
+}
+
+// Destroy releases the logical device and instance.
+func (d *Device) Destroy() {
+	if d.dev != nil {
+		for i := range d.ringFence {
+			C.vkDestroyFence(d.dev, d.ringFence[i], nil)
+		}
+		C.free(d.cmdHandles)
+		C.free(d.submitInfo)
+		C.free(d.waitSlot)
+		C.vkDestroyCommandPool(d.dev, d.pool, nil)
+		C.vkDestroyDevice(d.dev, nil)
+	}
+	if d.inst != nil {
+		C.vkDestroyInstance(d.inst, nil)
+	}
+	d.dev = nil
+	d.inst = nil
+}

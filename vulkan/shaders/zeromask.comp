@@ -1,0 +1,23 @@
+// Vulkan compute port of mumax3 cuda/zeromask.cu
+//
+// Zeroes dst wherever maskLUT[regions[i]] != 0. `regions` is uint8 per cell in
+// mumax3, read here out of a packed uint buffer (little-endian), matching the
+// convention already used by exchange.comp.
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufDst { float dst[];   };
+layout(set = 0, binding = 1, std430) buffer BufLut { float maskLUT[]; };
+layout(set = 0, binding = 2, std430) buffer BufReg { uint  regions[]; };
+
+layout(push_constant) uniform PC { int N; } pc;
+
+// read byte i from the packed regions buffer (little-endian)
+uint regAt(uint i) { return (regions[i >> 2] >> ((i & 3u) << 3)) & 0xFFu; }
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i < uint(pc.N)) {
+        if (maskLUT[regAt(i)] != 0.0) dst[i] = 0.0;
+    }
+}

@@ -1,3 +1,5 @@
+//go:build !vulkan
+
 package cuda
 
 // This file provides GPU byte slices, used to store regions.

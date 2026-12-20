@@ -1,0 +1,78 @@
+// Vulkan compute port of mumax3 cuda/uniaxialanisotropy2.cu
+//
+// Adds the uniaxial magnetocrystalline anisotropy field to B (accumulates).
+//
+// Every coefficient array may be NULL in CUDA, meaning "spatially uniform, use
+// the scalar multiplier instead". Vulkan cannot bind a NULL SSBO, so each one
+// gets a push-constant Null flag — the same convention exchange.comp uses.
+//
+//   Ba = 2*K1*mu*u + 4*K2*mu^3*u,  with K1,K2 scaled by 1/Msat and u normalised
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufBx { float Bx[]; };  // += accumulator
+layout(set = 0, binding = 1, std430) buffer BufBy { float By[]; };
+layout(set = 0, binding = 2, std430) buffer BufBz { float Bz[]; };
+layout(set = 0, binding = 3, std430) buffer BufMx { float mx[]; };
+layout(set = 0, binding = 4, std430) buffer BufMy { float my[]; };
+layout(set = 0, binding = 5, std430) buffer BufMz { float mz[]; };
+layout(set = 0, binding = 6, std430) buffer BufMs { float Ms_[]; }; // dummy when MsNull
+layout(set = 0, binding = 7, std430) buffer BufK1 { float K1_[]; }; // dummy when K1Null
+layout(set = 0, binding = 8, std430) buffer BufK2 { float K2_[]; }; // dummy when K2Null
+layout(set = 0, binding = 9, std430) buffer BufUx { float ux_[]; }; // dummy when UNull
+layout(set = 0, binding = 10, std430) buffer BufUy { float uy_[]; };
+layout(set = 0, binding = 11, std430) buffer BufUz { float uz_[]; };
+
+layout(push_constant) uniform PC {
+    float Ms_mul;  // 0
+    float K1_mul;  // 4
+    float K2_mul;  // 8
+    float ux_mul;  // 12
+    float uy_mul;  // 16
+    float uz_mul;  // 20
+    int   N;       // 24
+    uint  MsNull;  // 28
+    uint  K1Null;  // 32
+    uint  K2Null;  // 36
+    uint  UNull;   // 40  ux_/uy_/uz_ share one flag, as in CUDA (all or none)
+} pc;
+
+// --- mumax3 amul()/inv_Msat() emulation ---
+//
+// CUDA:   amul(arr, mul, i) = (arr == NULL) ? mul : mul * arr[i]
+// Vulkan cannot bind a NULL storage buffer, so each optional array gets a
+// push-constant Null flag. Same convention as exchange.comp.
+//
+// These are macros, not functions: GLSL forbids dynamically indexing an SSBO
+// passed as a function parameter, so the access has to be textually substituted
+// at each call site.
+#define AMUL(arr, mul, i, isNull) \
+    ((isNull == 1u) ? (mul) : ((mul) * arr[i]))
+
+#define INV_MSAT(Ms, MsMul, i, isNull) ( \
+    ((tmpMs = AMUL(Ms, MsMul, i, isNull)) == 0.0) ? 0.0 : (1.0 / tmpMs))
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(pc.N)) return;
+
+    // u = normalized(vmul(ux_, uy_, uz_, ux_mul, uy_mul, uz_mul, i))
+    vec3 u = vec3(AMUL(ux_, pc.ux_mul, i, pc.UNull),
+                  AMUL(uy_, pc.uy_mul, i, pc.UNull),
+                  AMUL(uz_, pc.uz_mul, i, pc.UNull));
+    float ul = length(u);
+    if (ul != 0.0) u = u / ul;          // normalized(); zero-length stays zero
+
+    float tmpMs;
+    float invMs = INV_MSAT(Ms_, pc.Ms_mul, i, pc.MsNull);
+    float K1 = AMUL(K1_, pc.K1_mul, i, pc.K1Null) * invMs;
+    float K2 = AMUL(K2_, pc.K2_mul, i, pc.K2Null) * invMs;
+
+    vec3 m = vec3(mx[i], my[i], mz[i]);
+    float mu = dot(m, u);
+
+    vec3 Ba = 2.0 * K1 * mu * u + 4.0 * K2 * mu * mu * mu * u;
+    Bx[i] += Ba.x;
+    By[i] += Ba.y;
+    Bz[i] += Ba.z;
+}

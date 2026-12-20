@@ -1,0 +1,18 @@
+// Vulkan compute port of mumax3 cuda/dotproduct.cu
+// dst[i] += prefactor * dot(a[i], b[i])   — accumulates into dst
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) buffer BufDst { float dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufAx  { float ax[]; };
+layout(set = 0, binding = 2, std430) buffer BufAy  { float ay[]; };
+layout(set = 0, binding = 3, std430) buffer BufAz  { float az[]; };
+layout(set = 0, binding = 4, std430) buffer BufBx  { float bx[]; };
+layout(set = 0, binding = 5, std430) buffer BufBy  { float by[]; };
+layout(set = 0, binding = 6, std430) buffer BufBz  { float bz[]; };
+layout(push_constant) uniform PC { float prefactor; int N; } pc;
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i < uint(pc.N)) {
+        dst[i] += pc.prefactor * (ax[i]*bx[i] + ay[i]*by[i] + az[i]*bz[i]);
+    }
+}

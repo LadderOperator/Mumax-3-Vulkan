@@ -1,0 +1,44 @@
+// Vulkan compute port of mumax3 cuda/reducedot.cu
+//
+// CUDA: reduce(load_prod, sum, atomicAdd) with load_prod(i) = x1[i]*x2[i].
+// Structurally identical to reducesum.comp (same reduce.h macro: 512-thread
+// blocks, grid-stride loop, shared-memory tree reduction, atomic add of each
+// block's partial), differing only in what is loaded.
+#version 450
+#extension GL_EXT_shader_atomic_float : enable
+
+layout(local_size_x = 512, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufX1 { float x1[]; };
+layout(set = 0, binding = 1, std430) buffer BufX2 { float x2[]; };
+layout(set = 0, binding = 2, std430) buffer BufDst { float dst[]; };
+
+layout(push_constant) uniform PC {
+    float initVal;
+    uint  n;
+} pc;
+
+shared float sdata[512];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint i   = gl_GlobalInvocationID.x;
+
+    float mine = pc.initVal;
+    uint stride = gl_NumWorkGroups.x * 512u;
+    while (i < pc.n) {
+        mine += x1[i] * x2[i];   // load_prod
+        i += stride;
+    }
+
+    sdata[tid] = mine;
+    barrier();
+
+    // full tree reduction, same addition order as the CUDA kernel
+    for (uint s = 256u; s >= 1u; s >>= 1u) {
+        if (tid < s) sdata[tid] += sdata[tid + s];
+        barrier();
+    }
+
+    if (tid == 0u) atomicAdd(dst[0], sdata[0]);
+}

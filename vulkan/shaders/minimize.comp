@@ -1,0 +1,43 @@
+// Vulkan compute port of mumax3 cuda/minimize.cu
+//
+// Steepest-descent energy minimisation. Given the current magnetisation m0 and
+// a torque-like direction t, step to
+//
+//   t2     = dt^2 * |t|^2
+//   result = (4 - t2)*m0 + 4*dt*t
+//   m      = result / (4 + t2)
+//
+// This ASSIGNS mx/my/mz (it is the minimiser's update, not an accumulation).
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufMx { float mx[]; }; // = not +=
+layout(set = 0, binding = 1, std430) buffer BufMy { float my[]; };
+layout(set = 0, binding = 2, std430) buffer BufMz { float mz[]; };
+layout(set = 0, binding = 3, std430) buffer BufM0x { float m0x[]; };
+layout(set = 0, binding = 4, std430) buffer BufM0y { float m0y[]; };
+layout(set = 0, binding = 5, std430) buffer BufM0z { float m0z[]; };
+layout(set = 0, binding = 6, std430) buffer BufTx { float tx[]; };
+layout(set = 0, binding = 7, std430) buffer BufTy { float ty[]; };
+layout(set = 0, binding = 8, std430) buffer BufTz { float tz[]; };
+
+layout(push_constant) uniform PC {
+    float dt; // 0
+    int   N;  // 4
+} pc;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(pc.N)) return;
+
+    vec3 m0 = vec3(m0x[i], m0y[i], m0z[i]);
+    vec3 t = vec3(tx[i], ty[i], tz[i]);
+
+    float t2 = pc.dt * pc.dt * dot(t, t);
+    vec3 result = (4.0 - t2) * m0 + 4.0 * pc.dt * t;
+    float divisor = 4.0 + t2;
+
+    mx[i] = result.x / divisor;
+    my[i] = result.y / divisor;
+    mz[i] = result.z / divisor;
+}

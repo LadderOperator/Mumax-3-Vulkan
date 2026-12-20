@@ -1,0 +1,33 @@
+// Vulkan compute port of mumax3 cuda/kernmulc.cu
+//
+// General (non-symmetric) kernel multiplication, used for MFM images.
+// Does NOT assume any symmetry, so every element is indexed directly.
+//
+// fftM is an interleaved complex array: element I lives at floats [2I, 2I+1].
+// The multiply is in place: fftM <- fftM * fftK.
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) buffer BufM { float fftM[]; }; // in/out
+layout(set = 0, binding = 1, std430) buffer BufK { float fftK[]; };
+
+layout(push_constant) uniform PC {
+    int Nx; // 0
+    int Ny; // 4
+} pc;
+
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny) return;
+
+    int I = id.y * pc.Nx + id.x;
+    int e = 2 * I;
+
+    float reM = fftM[e];
+    float imM = fftM[e + 1];
+    float reK = fftK[e];
+    float imK = fftK[e + 1];
+
+    fftM[e]     = reM * reK - imM * imK;
+    fftM[e + 1] = reM * imK + imM * reK;
+}

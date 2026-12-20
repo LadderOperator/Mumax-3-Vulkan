@@ -1,0 +1,191 @@
+// Vulkan compute port of mumax3 cuda/dmi.cu :: adddmi
+//
+// Exchange + Dzyaloshinskii-Moriya interaction (Bagdanov & Röβler, PRL 87,
+// 3, 2001, eq.8 — out-of-plane symmetry breaking), with the boundary
+// conditions documented at the bottom of the CUDA source.
+//
+// Faithful 1:1 port. Deviations, all inherited from exchange.comp:
+//  - `regions` is uint8 in mumax; here bytes are read out of a uint-word
+//    storage buffer via regAt() (little-endian).
+//  - CUDA NULL pointers cannot exist as Vulkan SSBOs, so `msNull` emulates the
+//    `arr == NULL` branch of inv_Msat().
+//  - The z-neighbour blocks index `regions[i_]` DIRECTLY rather than through the
+//    `is0(m1) ? r0 : regions[i_]` guard used by the x/y blocks. That asymmetry
+//    is in the CUDA source and is preserved here rather than tidied up.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufBx  { float Hx[]; };   // += accumulator
+layout(set = 0, binding = 1, std430) buffer BufBy  { float Hy[]; };
+layout(set = 0, binding = 2, std430) buffer BufBz  { float Hz[]; };
+layout(set = 0, binding = 3, std430) buffer BufMx  { float mx[]; };
+layout(set = 0, binding = 4, std430) buffer BufMy  { float my[]; };
+layout(set = 0, binding = 5, std430) buffer BufMz  { float mz[]; };
+layout(set = 0, binding = 6, std430) buffer BufMs  { float Ms_[]; };  // dummy when msNull
+layout(set = 0, binding = 7, std430) buffer BufA   { float aLUT2d[]; };
+layout(set = 0, binding = 8, std430) buffer BufD   { float dLUT2d[]; };
+layout(set = 0, binding = 9, std430) buffer BufReg { uint  regions[]; };
+
+layout(push_constant) uniform PC {
+    float Ms_mul;  // 0
+    float cx;      // 4   cell size along x
+    float cy;      // 8
+    float cz;      // 12
+    int   Nx;      // 16
+    int   Ny;      // 20
+    int   Nz;      // 24
+    uint  PBC;     // 28  bit0=x bit1=y bit2=z
+    uint  OpenBC;  // 32  1 => open boundary: do nothing where a neighbour is missing
+    uint  msNull;  // 36  1 => Ms_ pointer was NULL
+} pc;
+
+// --- stencil.h helpers (identical to exchange.comp) ---
+uint MOD(int n, int M) { return uint(((n % M) + M) % M); }
+bool PBCx() { return (pc.PBC & 1u) != 0u; }
+bool PBCy() { return (pc.PBC & 2u) != 0u; }
+bool PBCz() { return (pc.PBC & 4u) != 0u; }
+int  hclampx(int ix) { return PBCx() ? int(MOD(ix, pc.Nx)) : min(ix, pc.Nx - 1); }
+int  lclampx(int ix) { return PBCx() ? int(MOD(ix, pc.Nx)) : max(ix, 0); }
+int  hclampy(int iy) { return PBCy() ? int(MOD(iy, pc.Ny)) : min(iy, pc.Ny - 1); }
+int  lclampy(int iy) { return PBCy() ? int(MOD(iy, pc.Ny)) : max(iy, 0); }
+int  hclampz(int iz) { return PBCz() ? int(MOD(iz, pc.Nz)) : min(iz, pc.Nz - 1); }
+int  lclampz(int iz) { return PBCz() ? int(MOD(iz, pc.Nz)) : max(iz, 0); }
+int  idx(int ix, int iy, int iz) { return (iz * pc.Ny + iy) * pc.Nx + ix; }
+
+int symidx(int i, int j) {
+    return (j <= i) ? (i * (i + 1)) / 2 + j : (j * (j + 1)) / 2 + i;
+}
+
+bool is0(vec3 m) { return dot(m, m) == 0.0; }
+uint regAt(uint i) { return (regions[i >> 2] >> ((i & 3u) << 3)) & 0xFFu; }
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    int I = idx(id.x, id.y, id.z);
+    vec3 h = vec3(0.0);
+    vec3 m0 = vec3(mx[I], my[I], mz[I]);
+    uint r0 = regAt(uint(I));
+
+    if (is0(m0)) return;
+
+    vec3 m1, m2;
+    int i_;
+    uint r1, r2;
+    float A1, A2, D1, D2;
+
+    // ---- x derivatives (along length) ----
+    {
+        m1 = vec3(0.0);                                   // left neighbour
+        i_ = idx(lclampx(id.x - 1), id.y, id.z);
+        if (id.x - 1 >= 0 || PBCx()) {
+            m1 = vec3(mx[i_], my[i_], mz[i_]);
+        }
+        r1 = is0(m1) ? r0 : regAt(uint(i_));              // don't use inter-region params if m1=0
+        A1 = aLUT2d[symidx(int(r0), int(r1))];
+        D1 = dLUT2d[symidx(int(r0), int(r1))];
+
+        if (!is0(m1) || pc.OpenBC == 0u) {
+            if (is0(m1)) {                                // neighbour missing: Neumann BC
+                m1.x = m0.x - (-pc.cx * (0.5 * D1 / A1) * m0.z);
+                m1.y = m0.y;
+                m1.z = m0.z + (-pc.cx * (0.5 * D1 / A1) * m0.x);
+            }
+            h   += (2.0 * A1 / (pc.cx * pc.cx)) * (m1 - m0);   // exchange
+            h.x += (D1 / pc.cx) * (-m1.z);
+            h.z -= (D1 / pc.cx) * (-m1.x);
+        }
+    }
+    {
+        m2 = vec3(0.0);                                   // right neighbour
+        i_ = idx(hclampx(id.x + 1), id.y, id.z);
+        if (id.x + 1 < pc.Nx || PBCx()) {
+            m2 = vec3(mx[i_], my[i_], mz[i_]);
+        }
+        r2 = is0(m2) ? r0 : regAt(uint(i_));
+        A2 = aLUT2d[symidx(int(r0), int(r2))];
+        D2 = dLUT2d[symidx(int(r0), int(r2))];
+
+        if (!is0(m2) || pc.OpenBC == 0u) {
+            if (is0(m2)) {
+                m2.x = m0.x - (pc.cx * (0.5 * D2 / A2) * m0.z);
+                m2.y = m0.y;
+                m2.z = m0.z + (pc.cx * (0.5 * D2 / A2) * m0.x);
+            }
+            h   += (2.0 * A2 / (pc.cx * pc.cx)) * (m2 - m0);
+            h.x += (D2 / pc.cx) * (m2.z);
+            h.z -= (D2 / pc.cx) * (m2.x);
+        }
+    }
+
+    // ---- y derivatives (along height) ----
+    {
+        m1 = vec3(0.0);
+        i_ = idx(id.x, lclampy(id.y - 1), id.z);
+        if (id.y - 1 >= 0 || PBCy()) {
+            m1 = vec3(mx[i_], my[i_], mz[i_]);
+        }
+        r1 = is0(m1) ? r0 : regAt(uint(i_));
+        A1 = aLUT2d[symidx(int(r0), int(r1))];
+        D1 = dLUT2d[symidx(int(r0), int(r1))];
+
+        if (!is0(m1) || pc.OpenBC == 0u) {
+            if (is0(m1)) {
+                m1.x = m0.x;
+                m1.y = m0.y - (-pc.cy * (0.5 * D1 / A1) * m0.z);
+                m1.z = m0.z + (-pc.cy * (0.5 * D1 / A1) * m0.y);
+            }
+            h   += (2.0 * A1 / (pc.cy * pc.cy)) * (m1 - m0);
+            h.y += (D1 / pc.cy) * (-m1.z);
+            h.z -= (D1 / pc.cy) * (-m1.y);
+        }
+    }
+    {
+        m2 = vec3(0.0);
+        i_ = idx(id.x, hclampy(id.y + 1), id.z);
+        if (id.y + 1 < pc.Ny || PBCy()) {
+            m2 = vec3(mx[i_], my[i_], mz[i_]);
+        }
+        r2 = is0(m2) ? r0 : regAt(uint(i_));
+        A2 = aLUT2d[symidx(int(r0), int(r2))];
+        D2 = dLUT2d[symidx(int(r0), int(r2))];
+
+        if (!is0(m2) || pc.OpenBC == 0u) {
+            if (is0(m2)) {
+                m2.x = m0.x;
+                m2.y = m0.y - (pc.cy * (0.5 * D2 / A2) * m0.z);
+                m2.z = m0.z + (pc.cy * (0.5 * D2 / A2) * m0.y);
+            }
+            h   += (2.0 * A2 / (pc.cy * pc.cy)) * (m2 - m0);
+            h.y += (D2 / pc.cy) * (m2.z);
+            h.z -= (D2 / pc.cy) * (m2.y);
+        }
+    }
+
+    // ---- vertical derivative, 3D only ----
+    if (pc.Nz != 1) {
+        {
+            i_ = idx(id.x, id.y, lclampz(id.z - 1));
+            m1 = vec3(mx[i_], my[i_], mz[i_]);
+            m1 = (is0(m1) ? m0 : m1);                       // Neumann BC
+            A1 = aLUT2d[symidx(int(r0), int(regAt(uint(i_))))];
+            h += (2.0 * A1 / (pc.cz * pc.cz)) * (m1 - m0);  // exchange only
+        }
+        {
+            i_ = idx(id.x, id.y, hclampz(id.z + 1));
+            m2 = vec3(mx[i_], my[i_], mz[i_]);
+            m2 = (is0(m2) ? m0 : m2);
+            A2 = aLUT2d[symidx(int(r0), int(regAt(uint(i_))))];
+            h += (2.0 * A2 / (pc.cz * pc.cz)) * (m2 - m0);
+        }
+    }
+
+    // write back: result is H + Hdmi + Hex
+    float tmpMs;
+    float invMs = ((tmpMs = (pc.msNull == 1u) ? pc.Ms_mul : (pc.Ms_mul * Ms_[I])) == 0.0)
+                      ? 0.0 : 1.0 / tmpMs;
+    Hx[I] += h.x * invMs;
+    Hy[I] += h.y * invMs;
+    Hz[I] += h.z * invMs;
+}

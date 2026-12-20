@@ -1,0 +1,55 @@
+// Vulkan compute port of mumax3 cuda/hopf-vectorpotential.cu
+//
+// Vector potential in the gauge
+//   A_x =  int_-inf^y F_z dy'
+//   A_y =  0
+//   A_z = -int_-inf^y F_x dy'
+//
+// approximated by a cumulative sum from the BOTTOM of the system up to the
+// cell of interest:
+//   A_x ~= -sum_{iy'=0}^{iy-1} F_z(ix, iy', iz) * cy
+//   A_z ~= +sum_{iy'=0}^{iy-1} F_x(ix, iy', iz) * cy
+//
+// Note the loop always starts at iy' = 0 regardless of PBC — that is what the
+// source does, and it is what makes this a "from the bottom" approximation
+// rather than a periodic one.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufAx { float Ax[]; }; // = not +=
+layout(set = 0, binding = 1, std430) buffer BufAy { float Ay[]; };
+layout(set = 0, binding = 2, std430) buffer BufAz { float Az[]; };
+layout(set = 0, binding = 3, std430) buffer BufFx { float Fx[]; };
+layout(set = 0, binding = 4, std430) buffer BufFy { float Fy[]; };
+layout(set = 0, binding = 5, std430) buffer BufFz { float Fz[]; };
+
+layout(push_constant) uniform PC {
+    float cy; // 0
+    int   Nx; // 4
+    int   Ny; // 8
+    int   Nz; // 12
+    uint  PBC; // 16  (accepted for signature parity; unused, as in the source)
+} pc;
+
+int idx(int ix, int iy, int iz) {
+    return (iz * pc.Ny + iy) * pc.Nx + ix;
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    int I = idx(id.x, id.y, id.z);
+
+    vec3 a = vec3(0.0);
+
+    for (int iy_ = 0; iy_ < id.y; iy_++) {
+        int i_ = idx(id.x, iy_, id.z);
+        a.x -= Fz[i_] * pc.cy;
+        a.z += Fx[i_] * pc.cy;
+    }
+
+    Ax[I] = a.x;
+    Ay[I] = a.y;
+    Az[I] = a.z;
+}

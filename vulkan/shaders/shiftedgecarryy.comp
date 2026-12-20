@@ -1,0 +1,47 @@
+// Vulkan compute port of mumax3 cuda/shiftedgecarryy.cu
+//
+// Mirror of shiftedgecarryx.comp along the y axis: at the bottom edge it
+// carries row 0, at the top edge row Ny-1, substituting the clamp value only if
+// all three components are zero there. That guard is what stops the
+// magnetisation from becoming (0,0,0) inside the geometry.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufD { float dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufS { float src[]; };
+layout(set = 0, binding = 2, std430) buffer BufO { float othercomp[]; };
+layout(set = 0, binding = 3, std430) buffer BufA { float anothercomp[]; };
+
+layout(push_constant) uniform PC {
+    int   Nx;     // 0
+    int   Ny;     // 4
+    int   Nz;     // 8
+    int   sh;     // 12
+    float clampD; // 16  bottom edge
+    float clampU; // 20  top edge
+} pc;
+
+int idx(int x, int y, int z) { return x + pc.Nx * (y + pc.Ny * z); }
+bool isZeroVec(int i) {
+    return src[i] == 0.0 && othercomp[i] == 0.0 && anothercomp[i] == 0.0;
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    int iy2 = id.y - pc.sh;
+    float newval;
+    if (iy2 < 0) {
+        int i = idx(id.x, 0, id.z);
+        newval = src[i];
+        if (isZeroVec(i)) newval = pc.clampD;
+    } else if (iy2 >= pc.Ny) {
+        int i = idx(id.x, pc.Ny - 1, id.z);
+        newval = src[i];
+        if (isZeroVec(i)) newval = pc.clampU;
+    } else {
+        newval = src[idx(id.x, iy2, id.z)];
+    }
+    dst[idx(id.x, id.y, id.z)] = newval;
+}

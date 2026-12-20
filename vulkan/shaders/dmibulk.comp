@@ -1,0 +1,196 @@
+// Vulkan compute port of mumax3 cuda/dmibulk.cu :: adddmibulk
+//
+// Bulk DMI (fixed chirality) plus exchange. Same skeleton as dmi.comp but the
+// axis assignment differs per direction, and D/(2A) is factored out as D_2A.
+//
+// Two structural differences from dmi.comp, both inherited from the CUDA source:
+//  - The vertical block runs when `(Nz != 1) || (!OpenBC)`, not just `Nz != 1`,
+//    and it carries full boundary handling plus its own DMI terms.
+//  - `regions` is read through the `is0(m) ? r0 : regions[i_]` guard in every
+//    block, including the vertical ones.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufBx  { float Hx[]; };   // +=
+layout(set = 0, binding = 1, std430) buffer BufBy  { float Hy[]; };
+layout(set = 0, binding = 2, std430) buffer BufBz  { float Hz[]; };
+layout(set = 0, binding = 3, std430) buffer BufMx  { float mx[]; };
+layout(set = 0, binding = 4, std430) buffer BufMy  { float my[]; };
+layout(set = 0, binding = 5, std430) buffer BufMz  { float mz[]; };
+layout(set = 0, binding = 6, std430) buffer BufMs  { float Ms_[]; };  // dummy when msNull
+layout(set = 0, binding = 7, std430) buffer BufA   { float aLUT2d[]; };
+layout(set = 0, binding = 8, std430) buffer BufD   { float DLUT2d[]; };
+layout(set = 0, binding = 9, std430) buffer BufReg { uint  regions[]; };
+
+layout(push_constant) uniform PC {
+    float Ms_mul;  // 0
+    float cx;      // 4
+    float cy;      // 8
+    float cz;      // 12
+    int   Nx;      // 16
+    int   Ny;      // 20
+    int   Nz;      // 24
+    uint  PBC;     // 28
+    uint  OpenBC;  // 32
+    uint  msNull;  // 36
+} pc;
+
+uint MOD(int n, int M) { return uint(((n % M) + M) % M); }
+bool PBCx() { return (pc.PBC & 1u) != 0u; }
+bool PBCy() { return (pc.PBC & 2u) != 0u; }
+bool PBCz() { return (pc.PBC & 4u) != 0u; }
+int  hclampx(int ix) { return PBCx() ? int(MOD(ix, pc.Nx)) : min(ix, pc.Nx - 1); }
+int  lclampx(int ix) { return PBCx() ? int(MOD(ix, pc.Nx)) : max(ix, 0); }
+int  hclampy(int iy) { return PBCy() ? int(MOD(iy, pc.Ny)) : min(iy, pc.Ny - 1); }
+int  lclampy(int iy) { return PBCy() ? int(MOD(iy, pc.Ny)) : max(iy, 0); }
+int  hclampz(int iz) { return PBCz() ? int(MOD(iz, pc.Nz)) : min(iz, pc.Nz - 1); }
+int  lclampz(int iz) { return PBCz() ? int(MOD(iz, pc.Nz)) : max(iz, 0); }
+int  idx(int ix, int iy, int iz) { return (iz * pc.Ny + iy) * pc.Nx + ix; }
+int symidx(int i, int j) {
+    return (j <= i) ? (i * (i + 1)) / 2 + j : (j * (j + 1)) / 2 + i;
+}
+bool is0(vec3 m) { return dot(m, m) == 0.0; }
+uint regAt(uint i) { return (regions[i >> 2] >> ((i & 3u) << 3)) & 0xFFu; }
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    int I = idx(id.x, id.y, id.z);
+    vec3 h = vec3(0.0);
+    vec3 m0 = vec3(mx[I], my[I], mz[I]);
+    uint r0 = regAt(uint(I));
+    if (is0(m0)) return;
+
+    vec3 m1, m2;
+    int i_;
+
+    // ---- x derivatives ----
+    {
+        m1 = vec3(0.0);
+        i_ = idx(lclampx(id.x - 1), id.y, id.z);
+        if (id.x - 1 >= 0 || PBCx()) m1 = vec3(mx[i_], my[i_], mz[i_]);
+        uint r1 = is0(m1) ? r0 : regAt(uint(i_));
+        float A = aLUT2d[symidx(int(r0), int(r1))];
+        float D = DLUT2d[symidx(int(r0), int(r1))];
+        float D_2A = D / (2.0 * A);
+        if (!is0(m1) || pc.OpenBC == 0u) {
+            if (is0(m1)) {
+                m1.x = m0.x;
+                m1.y = m0.y - (-pc.cx * D_2A * m0.z);
+                m1.z = m0.z + (-pc.cx * D_2A * m0.y);
+            }
+            h   += (2.0 * A / (pc.cx * pc.cx)) * (m1 - m0);
+            h.y += (D / pc.cx) * (-m1.z);
+            h.z -= (D / pc.cx) * (-m1.y);
+        }
+    }
+    {
+        m2 = vec3(0.0);
+        i_ = idx(hclampx(id.x + 1), id.y, id.z);
+        if (id.x + 1 < pc.Nx || PBCx()) m2 = vec3(mx[i_], my[i_], mz[i_]);
+        uint r1 = is0(m2) ? r0 : regAt(uint(i_));
+        float A = aLUT2d[symidx(int(r0), int(r1))];
+        float D = DLUT2d[symidx(int(r0), int(r1))];
+        float D_2A = D / (2.0 * A);
+        if (!is0(m2) || pc.OpenBC == 0u) {
+            if (is0(m2)) {
+                m2.x = m0.x;
+                m2.y = m0.y - (+pc.cx * D_2A * m0.z);
+                m2.z = m0.z + (+pc.cx * D_2A * m0.y);
+            }
+            h   += (2.0 * A / (pc.cx * pc.cx)) * (m2 - m0);
+            h.y += (D / pc.cx) * (m2.z);
+            h.z -= (D / pc.cx) * (m2.y);
+        }
+    }
+
+    // ---- y derivatives ----
+    {
+        m1 = vec3(0.0);
+        i_ = idx(id.x, lclampy(id.y - 1), id.z);
+        if (id.y - 1 >= 0 || PBCy()) m1 = vec3(mx[i_], my[i_], mz[i_]);
+        uint r1 = is0(m1) ? r0 : regAt(uint(i_));
+        float A = aLUT2d[symidx(int(r0), int(r1))];
+        float D = DLUT2d[symidx(int(r0), int(r1))];
+        float D_2A = D / (2.0 * A);
+        if (!is0(m1) || pc.OpenBC == 0u) {
+            if (is0(m1)) {
+                m1.x = m0.x + (-pc.cy * D_2A * m0.z);
+                m1.y = m0.y;
+                m1.z = m0.z - (-pc.cy * D_2A * m0.x);
+            }
+            h   += (2.0 * A / (pc.cy * pc.cy)) * (m1 - m0);
+            h.x -= (D / pc.cy) * (-m1.z);
+            h.z += (D / pc.cy) * (-m1.x);
+        }
+    }
+    {
+        m2 = vec3(0.0);
+        i_ = idx(id.x, hclampy(id.y + 1), id.z);
+        if (id.y + 1 < pc.Ny || PBCy()) m2 = vec3(mx[i_], my[i_], mz[i_]);
+        uint r1 = is0(m2) ? r0 : regAt(uint(i_));
+        float A = aLUT2d[symidx(int(r0), int(r1))];
+        float D = DLUT2d[symidx(int(r0), int(r1))];
+        float D_2A = D / (2.0 * A);
+        if (!is0(m2) || pc.OpenBC == 0u) {
+            if (is0(m2)) {
+                m2.x = m0.x + (+pc.cy * D_2A * m0.z);
+                m2.y = m0.y;
+                m2.z = m0.z - (+pc.cy * D_2A * m0.x);
+            }
+            h   += (2.0 * A / (pc.cy * pc.cy)) * (m2 - m0);
+            h.x -= (D / pc.cy) * (m2.z);
+            h.z += (D / pc.cy) * (m2.x);
+        }
+    }
+
+    // ---- vertical: runs for 3D sims, or whenever Neumann BC is needed ----
+    if ((pc.Nz != 1) || (pc.OpenBC == 0u)) {
+        {
+            m1 = vec3(0.0);
+            i_ = idx(id.x, id.y, lclampz(id.z - 1));
+            if (id.z - 1 >= 0 || PBCz()) m1 = vec3(mx[i_], my[i_], mz[i_]);
+            uint r1 = is0(m1) ? r0 : regAt(uint(i_));
+            float A = aLUT2d[symidx(int(r0), int(r1))];
+            float D = DLUT2d[symidx(int(r0), int(r1))];
+            float D_2A = D / (2.0 * A);
+            if (!is0(m1) || pc.OpenBC == 0u) {
+                if (is0(m1)) {
+                    m1.x = m0.x - (-pc.cz * D_2A * m0.y);
+                    m1.y = m0.y + (-pc.cz * D_2A * m0.x);
+                    m1.z = m0.z;
+                }
+                h   += (2.0 * A / (pc.cz * pc.cz)) * (m1 - m0);
+                h.x += (D / pc.cz) * (-m1.y);
+                h.y -= (D / pc.cz) * (-m1.x);
+            }
+        }
+        {
+            m2 = vec3(0.0);
+            i_ = idx(id.x, id.y, hclampz(id.z + 1));
+            if (id.z + 1 < pc.Nz || PBCz()) m2 = vec3(mx[i_], my[i_], mz[i_]);
+            uint r1 = is0(m2) ? r0 : regAt(uint(i_));
+            float A = aLUT2d[symidx(int(r0), int(r1))];
+            float D = DLUT2d[symidx(int(r0), int(r1))];
+            float D_2A = D / (2.0 * A);
+            if (!is0(m2) || pc.OpenBC == 0u) {
+                if (is0(m2)) {
+                    m2.x = m0.x - (+pc.cz * D_2A * m0.y);
+                    m2.y = m0.y + (+pc.cz * D_2A * m0.x);
+                    m2.z = m0.z;
+                }
+                h   += (2.0 * A / (pc.cz * pc.cz)) * (m2 - m0);
+                h.x += (D / pc.cz) * (m2.y);
+                h.y -= (D / pc.cz) * (m2.x);
+            }
+        }
+    }
+
+    float tmpMs;
+    float invMs = ((tmpMs = (pc.msNull == 1u) ? pc.Ms_mul : (pc.Ms_mul * Ms_[I])) == 0.0)
+                      ? 0.0 : 1.0 / tmpMs;
+    Hx[I] += h.x * invMs;
+    Hy[I] += h.y * invMs;
+    Hz[I] += h.z * invMs;
+}

@@ -1,0 +1,31 @@
+// Vulkan compute port of mumax3 cuda/theta.cu
+// theta = acos(mz) per cell.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufTheta { float theta[]; };
+layout(set = 0, binding = 1, std430) buffer BufMz   { float mz[]; };
+
+layout(push_constant) uniform PC {
+    int Nx;  // 0
+    int Ny;  // 4
+    int Nz;  // 8
+} pc;
+
+int idx(int x, int y, int z) { return x + pc.Nx * (y + pc.Ny * z); }
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+    int I = idx(id.x, id.y, id.z);
+    // acos via the half-angle identity acos(x) = 2*atan(sqrt(1-x), sqrt(1+x)).
+    // The driver's builtin acos measures only ~3347 ULP (precision-audit.md
+    // §3.1); routing through atan (~345 ULP) and sqrt (1 ULP) cuts the error
+    // ~12x — 297 ULP over [-1,1] and 21 ULP at mz=1/sqrt(2), where the builtin
+    // is 1181 ULP (the sp4_angles mismatch). The identity is stable at x=±1
+    // (1-x and 1+x are exact subtractions in that binade); the clamp keeps
+    // sqrt's argument non-negative against mz rounding. Measured by vkbackend's
+    // TestAccurateAcosIdentities.
+    float mzv = clamp(mz[I], -1.0, 1.0);
+    theta[I] = 2.0 * atan(sqrt(1.0 - mzv), sqrt(1.0 + mzv));
+}

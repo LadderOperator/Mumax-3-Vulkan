@@ -1,0 +1,54 @@
+// Vulkan compute port of mumax3 cuda/reducesum.cu
+// (Mark Harris "Optimizing parallel reduction in CUDA", via reduce.h macro)
+//
+// CUDA original: 512-thread blocks, grid-stride loop, __shared__ tree reduction,
+// last-32 warp-synchronous tail, then atomicAdd of each block's partial sum.
+//
+// Vulkan port notes:
+//  - local_size_x = 512 (== blockDim.x), dispatched over 8 workgroups (== gridDim.x)
+//  - CUDA's warp-synchronous tail (volatile, no __syncthreads) has no Vulkan
+//    equivalent (no "warps"; barrier() is illegal in divergent code).
+//    Replaced by a FULL tree reduction s=256..1 with barrier() at every
+//    step. This performs the identical sequence of additions on sdata[0], so the
+//    block partial sum is bit-identical to the CUDA kernel.
+//  - float atomicAdd via VK_EXT_shader_atomic_float (GL_EXT_shader_atomic_float).
+#version 450
+#extension GL_EXT_shader_atomic_float : enable
+
+layout(local_size_x = 512, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufSrc { float src[]; };
+layout(set = 0, binding = 1, std430) buffer BufDst { float dst[]; };
+
+layout(push_constant) uniform PC {
+    float initVal;   // per-thread starting value (Sum() uses 0)
+    uint  n;         // number of elements
+} pc;
+
+shared float sdata[512];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint i   = gl_GlobalInvocationID.x;
+
+    // grid-stride loop: thread sums src[i], src[i+stride], ...
+    float mine = pc.initVal;
+    uint stride = gl_NumWorkGroups.x * 512u;
+    while (i < pc.n) {
+        mine += src[i];
+        i += stride;
+    }
+
+    sdata[tid] = mine;
+    barrier();
+
+    // full tree reduction (bit-identical addition order to CUDA for sdata[0])
+    for (uint s = 256u; s >= 1u; s >>= 1u) {
+        if (tid < s) sdata[tid] += sdata[tid + s];
+        barrier();
+    }
+
+    if (tid == 0u) {
+        atomicAdd(dst[0], sdata[0]);   // float atomic add into global accumulator
+    }
+}

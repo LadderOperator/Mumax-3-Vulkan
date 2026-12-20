@@ -1,0 +1,199 @@
+// Vulkan compute port of
+//   3-master/cuda/hopf-emergentmagneticfield-solidangle.cu
+//
+// Emergent magnetic field computed by the Berg-Lüscher lattice method:
+//
+//   F_i = (1/8pi) eps_ijk m . (dm/dx_j x dm/dx_k)
+//
+// is replaced by the solid angle subtended by the triangles around each spin.
+// Each component is the weighted sum of four triangle charges; the diagonal
+// neighbour determines the weight (1 when it is zero, 1/2 otherwise) to avoid
+// double counting.
+//
+// NOTE: several boundary conditions and diagonal index expressions in the
+// CUDA source look inconsistent (for example Fy's bottom-left condition tests
+// iy-1 while its diagonal clamps z). They are reproduced verbatim: the goal is
+// bit-for-bit behavioural fidelity to the reference, bugs included.
+//
+// Requires prelude.glsl (atan2g) prepended by the test.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufFx { float Fx[]; }; // = not +=
+layout(set = 0, binding = 1, std430) buffer BufFy { float Fy[]; };
+layout(set = 0, binding = 2, std430) buffer BufFz { float Fz[]; };
+layout(set = 0, binding = 3, std430) buffer BufMx { float mx[]; };
+layout(set = 0, binding = 4, std430) buffer BufMy { float my[]; };
+layout(set = 0, binding = 5, std430) buffer BufMz { float mz[]; };
+
+layout(push_constant) uniform PC {
+    float prefactor; // 0
+    float icycz;     // 4
+    float iczcx;     // 8
+    float icxcy;     // 12
+    int   Nx;        // 16
+    int   Ny;        // 20
+    int   Nz;        // 24
+    uint  PBC;       // 28
+} pc;
+
+// atan2g — IEEE 754 / C99 two-argument arctangent with the (0,0) case guarded.
+// Vulkan's atan(0,0) is implementation-defined (RADV returns 3*pi/4 where C
+// returns 0), so any kernel whose arguments can reach (0,0) must guard
+// explicitly. Inlined here because 3-master's shader loader has no
+// prelude-include mechanism; body identical to vkbackend/testdata/prelude.glsl.
+float atan2g(float y, float x) {
+    if (y == 0.0 && x == 0.0) return 0.0;
+    return atan(y, x);
+}
+
+bool is0(vec3 m) { return dot(m, m) == 0.0; }
+
+#define PBCx() ((pc.PBC & 1u) != 0u)
+#define PBCy() ((pc.PBC & 2u) != 0u)
+#define PBCz() ((pc.PBC & 4u) != 0u)
+
+int idx(int ix, int iy, int iz) {
+    return (iz * pc.Ny + iy) * pc.Nx + ix;
+}
+int hclamp(int v, int n, bool pbc) {
+    if (pbc) return int(((v % n) + n) % n);
+    return min(v, n - 1);
+}
+int lclamp(int v, int n, bool pbc) {
+    if (pbc) return int(((v % n) + n) % n);
+    return max(v, 0);
+}
+vec3 loadAt(int x, int y, int z) {
+    int i_ = idx(x, y, z);
+    return vec3(mx[i_], my[i_], mz[i_]);
+}
+
+// Signed solid angle of the triangle (mi, mj, mk), times 2.
+// Argument order sets the sign of the chirality.
+float triangleCharge(vec3 mi, vec3 mj, vec3 mk) {
+    float numer = dot(mi, cross(mj, mk));
+    float denom = 1.0 + dot(mi, mj) + dot(mi, mk) + dot(mj, mk);
+    return 2.0 * atan2g(numer, denom);
+}
+
+// Adds one triangle contribution if the quadrant is inside the grid/PBC.
+// The diagonal cell is addressed by the caller, exactly as in the source.
+float addTriangle(float acc, bool cond, int iDiag, vec3 a, vec3 b, vec3 c) {
+    if (cond) {
+        vec3 md = vec3(mx[iDiag], my[iDiag], mz[iDiag]);
+        float weight = is0(md) ? 1.0 : 0.5;
+        acc += weight * triangleCharge(a, b, c);
+    }
+    return acc;
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    int i0 = idx(id.x, id.y, id.z);
+    vec3 m0 = vec3(mx[i0], my[i0], mz[i0]);
+
+    if (is0(m0)) {
+        Fx[i0] = 0.0;
+        Fy[i0] = 0.0;
+        Fz[i0] = 0.0;
+        return;
+    }
+
+    ////////
+    // Fx //
+    ////////
+    float fx = 0.0;
+    // indices of the 4 neighbors (counter clockwise)
+    vec3 mx1 = loadAt(id.x, hclamp(id.y + 1, pc.Ny, PBCy()), id.z);
+    vec3 mx2 = loadAt(id.x, id.y, hclamp(id.z + 1, pc.Nz, PBCz()));
+    vec3 mx3 = loadAt(id.x, lclamp(id.y - 1, pc.Ny, PBCy()), id.z);
+    vec3 mx4 = loadAt(id.x, id.y, lclamp(id.z - 1, pc.Nz, PBCz()));
+
+    // upper right
+    fx = addTriangle(fx,
+        (id.y + 1 < pc.Ny || PBCy()) && (id.z + 1 < pc.Nz || PBCz()),
+        idx(id.x, hclamp(id.y + 1, pc.Ny, PBCy()), hclamp(id.z + 1, pc.Nz, PBCz())),
+        m0, mx1, mx2);
+    // upper left
+    fx = addTriangle(fx,
+        (id.y - 1 >= 0 || PBCy()) && (id.z + 1 < pc.Nz || PBCz()),
+        idx(id.x, lclamp(id.y - 1, pc.Ny, PBCy()), hclamp(id.z + 1, pc.Nz, PBCz())),
+        m0, mx2, mx3);
+    // bottom left
+    fx = addTriangle(fx,
+        (id.y - 1 >= 0 || PBCy()) && (id.z - 1 >= 0 || PBCz()),
+        idx(id.x, lclamp(id.y - 1, pc.Ny, PBCy()), lclamp(id.z - 1, pc.Nz, PBCz())),
+        m0, mx3, mx4);
+    // bottom right
+    fx = addTriangle(fx,
+        (id.y + 1 < pc.Ny || PBCy()) && (id.z - 1 >= 0 || PBCz()),
+        idx(id.x, hclamp(id.y + 1, pc.Ny, PBCy()), lclamp(id.z - 1, pc.Nz, PBCz())),
+        m0, mx4, mx1);
+
+    ////////
+    // Fy //
+    ////////
+    float fy = 0.0;
+    vec3 my1 = loadAt(id.x, id.y, hclamp(id.z + 1, pc.Nz, PBCz()));
+    vec3 my2 = loadAt(hclamp(id.x + 1, pc.Nx, PBCx()), id.y, id.z);
+    vec3 my3 = loadAt(id.x, id.y, lclamp(id.z - 1, pc.Nz, PBCz()));
+    vec3 my4 = loadAt(lclamp(id.x - 1, pc.Nx, PBCx()), id.y, id.z);
+
+    // upper right
+    fy = addTriangle(fy,
+        (id.z + 1 < pc.Nz || PBCz()) && (id.x + 1 < pc.Nx || PBCx()),
+        idx(hclamp(id.x + 1, pc.Nx, PBCx()), id.y, hclamp(id.z + 1, pc.Nz, PBCz())),
+        m0, my1, my2);
+    // upper left
+    fy = addTriangle(fy,
+        (id.z - 1 >= 0 || PBCz()) && (id.x + 1 < pc.Nx || PBCx()),
+        idx(hclamp(id.x + 1, pc.Nx, PBCx()), id.y, lclamp(id.z - 1, pc.Nz, PBCz())),
+        m0, my2, my3);
+    // bottom left (condition tests iy-1 in the CUDA source, verbatim)
+    fy = addTriangle(fy,
+        (id.x - 1 >= 0 || PBCx()) && (id.y - 1 >= 0 || PBCy()),
+        idx(lclamp(id.x - 1, pc.Nx, PBCx()), id.y, lclamp(id.z - 1, pc.Nz, PBCz())),
+        m0, my3, my4);
+    // bottom right (diagonal uses ix-1 and iz+1 in the CUDA source, verbatim)
+    fy = addTriangle(fy,
+        (id.x + 1 < pc.Nx || PBCx()) && (id.y - 1 >= 0 || PBCy()),
+        idx(lclamp(id.x - 1, pc.Nx, PBCx()), id.y, hclamp(id.z + 1, pc.Nz, PBCz())),
+        m0, my4, my1);
+
+    ////////
+    // Fz //
+    ////////
+    float fz = 0.0;
+    vec3 mz1 = loadAt(hclamp(id.x + 1, pc.Nx, PBCx()), id.y, id.z);
+    vec3 mz2 = loadAt(id.x, hclamp(id.y + 1, pc.Ny, PBCy()), id.z);
+    vec3 mz3 = loadAt(lclamp(id.x - 1, pc.Nx, PBCx()), id.y, id.z);
+    vec3 mz4 = loadAt(id.x, lclamp(id.y - 1, pc.Ny, PBCy()), id.z);
+
+    // upper right
+    fz = addTriangle(fz,
+        (id.x + 1 < pc.Nx || PBCx()) && (id.y + 1 < pc.Ny || PBCy()),
+        idx(hclamp(id.x + 1, pc.Nx, PBCx()), hclamp(id.y + 1, pc.Ny, PBCy()), id.z),
+        m0, mz1, mz2);
+    // upper left
+    fz = addTriangle(fz,
+        (id.x - 1 >= 0 || PBCx()) && (id.y + 1 < pc.Ny || PBCy()),
+        idx(lclamp(id.x - 1, pc.Nx, PBCx()), hclamp(id.y + 1, pc.Ny, PBCy()), id.z),
+        m0, mz2, mz3);
+    // bottom left
+    fz = addTriangle(fz,
+        (id.x - 1 >= 0 || PBCx()) && (id.y - 1 >= 0 || PBCy()),
+        idx(lclamp(id.x - 1, pc.Nx, PBCx()), lclamp(id.y - 1, pc.Ny, PBCy()), id.z),
+        m0, mz3, mz4);
+    // bottom right
+    fz = addTriangle(fz,
+        (id.x + 1 < pc.Nx || PBCx()) && (id.y - 1 >= 0 || PBCy()),
+        idx(hclamp(id.x + 1, pc.Nx, PBCx()), lclamp(id.y - 1, pc.Ny, PBCy()), id.z),
+        m0, mz4, mz1);
+
+    Fx[i0] = 2.0 * pc.prefactor * pc.icycz * fx;
+    Fy[i0] = 2.0 * pc.prefactor * pc.iczcx * fy;
+    Fz[i0] = 2.0 * pc.prefactor * pc.icxcy * fz;
+}

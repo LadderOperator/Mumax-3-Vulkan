@@ -1,0 +1,32 @@
+// Vulkan compute port of mumax3 cuda/normalize.cu
+//
+// Scales each cell by vol (uniform 1.0 when the vol array is NULL) then
+// normalises. Note the CUDA reads `vol == NULL ? 1.0 : vol[i]` WITHOUT
+// multiplying by a scalar — unlike amul(), so there is no *_mul here.
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufVx { float vx[]; };  // in/out
+layout(set = 0, binding = 1, std430) buffer BufVy { float vy[]; };
+layout(set = 0, binding = 2, std430) buffer BufVz { float vz[]; };
+layout(set = 0, binding = 3, std430) buffer BufVol { float vol[]; }; // dummy when VolNull
+
+layout(push_constant) uniform PC {
+    int  N;       // 0
+    uint VolNull; // 4
+} pc;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(pc.N)) return;
+
+    float v = (pc.VolNull == 1u) ? 1.0 : vol[i];
+    vec3 V = vec3(v * vx[i], v * vy[i], v * vz[i]);
+
+    float l = length(V);
+    if (l != 0.0) V = V / l;      // normalized(); zero vector stays zero
+
+    vx[i] = V.x;
+    vy[i] = V.y;
+    vz[i] = V.z;
+}

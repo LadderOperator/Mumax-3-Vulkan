@@ -1,0 +1,109 @@
+// Vulkan compute port: deterministic seeded normal-distribution RNG,
+// replacing cuRAND's curandGenerateNormal for mumax3 thermal noise
+// (engine/temperature.go).
+//
+// Algorithm:
+//   - Philox4x32-10 counter-based hash over (seed, invocation id):
+//     4 x uint32 per invocation. Structure follows the Philox paper
+//     (Salmon et al. 2011): 64-bit multiply hi/lo by the odd constants
+//     M0/M1, XOR-mix with the key, golden-ratio key schedule W0/W1.
+//     NOTE: word placement follows the paper's family but is NOT verified
+//     bit-identical against cuRAND/Random123 — mumax3 only needs
+//     statistically correct, seed-deterministic noise (see integration
+//     plan §7). Determinism: same seed => bit-identical sequence.
+//   - Box-Muller transform: 2 uniforms -> 2 normals per invocation.
+//
+// Push constants: {uint seedLo, uint seedHi, uint n, float mean, float stddev}
+// Binding 0: float outBuf[]
+//
+// local_size_x = 64; dispatched over ceil(n/2) invocations.
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufOut { float outBuf[]; };
+
+layout(push_constant) uniform PC {
+    uint  seedLo;
+    uint  seedHi;
+    uint  n;
+    float mean;
+    float stddev;
+} pc;
+
+const uint PHILOX_M0 = 0xD2511F53u;
+const uint PHILOX_M1 = 0xCD9E8D57u;
+const uint PHILOX_W0 = 0x9E3779B9u;
+const uint PHILOX_W1 = 0xBB67AE85u;
+
+// mulhi32: high 32 bits of the 32x32->64 product, using only 32-bit math.
+// The shaderc build used here has no built-in mulhi and no uint64, so we
+// split a and b into 16-bit halves:
+//   a*b = hh*2^32 + (lh+hl)*2^16 + ll
+// with carry corrections c1 (lh+hl overflow) and c2 (sl*2^16+ll overflow):
+//   mulhi = hh + (s>>16) + c2 + (c1<<16),  s = lh+hl (mod 2^32)
+// Exact for all inputs: all terms are non-negative and the total is the true
+// high word (<= 2^32-2), so no intermediate step overflows uint32.
+uint mulhi32(uint a, uint b) {
+    uint ah = a >> 16u;
+    uint al = a & 0xFFFFu;
+    uint bh = b >> 16u;
+    uint bl = b & 0xFFFFu;
+    uint ll = al * bl;
+    uint lh = al * bh;
+    uint hl = ah * bl;
+    uint hh = ah * bh;
+    uint s = lh + hl;
+    uint c1 = (s < lh) ? 1u : 0u;
+    uint t = (s & 0xFFFFu) * 65536u;
+    uint r = t + ll;
+    uint c2 = (r < t) ? 1u : 0u;
+    return hh + (s >> 16u) + c2 + (c1 << 16u);
+}
+
+// Philox4x32-10: 10 rounds of
+//   (hi0, lo0) = M0 * x0 ; (hi1, lo1) = M1 * x2
+//   x = (x1 ^ hi1 ^ k0, x3 ^ lo1 ^ k1, lo0, hi0) ; k += (W0, W1)
+// (key schedule increments AFTER each round's mixing; the Go CPU reference
+// in vulkan/rng.go mirrors this exactly.)
+uvec4 philox4x32_10(uvec4 ctr, uvec2 key) {
+    for (uint r = 0u; r < 10u; r++) {
+        uint hi0 = mulhi32(PHILOX_M0, ctr.x);
+        uint lo0 = PHILOX_M0 * ctr.x;
+        uint hi1 = mulhi32(PHILOX_M1, ctr.z);
+        uint lo1 = PHILOX_M1 * ctr.z;
+        uvec4 n = uvec4(ctr.y ^ hi1 ^ key.x, ctr.w ^ lo1 ^ key.y, lo0, hi0);
+        ctr = n;
+        key.x += PHILOX_W0;
+        key.y += PHILOX_W1;
+    }
+    return ctr;
+}
+
+// uint32 -> float in [0, 1)
+float u2f(uint v) {
+    return float(v) * (1.0 / 4294967296.0);
+}
+
+void main() {
+    uint id = gl_GlobalInvocationID.x;
+
+    uvec2 key = uvec2(pc.seedLo, pc.seedHi);
+    uvec4 r = philox4x32_10(uvec4(id, 0u, 0u, 0u), key);
+
+    // Box-Muller: u1, u2 -> z0, z1 ~ N(0, 1)
+    float u1 = u2f(r.x);
+    float u2 = u2f(r.y);
+    // guard log(0): probability 2^-32, but keep it well-defined anyway
+    u1 = max(u1, 1.17549435e-38);
+    float rr = sqrt(-2.0 * log(u1));
+    float theta = 6.283185307179586 * u2;
+
+    uint i0 = 2u * id;
+    if (i0 < pc.n) {
+        outBuf[i0] = pc.mean + pc.stddev * (rr * cos(theta));
+    }
+    if (i0 + 1u < pc.n) {
+        outBuf[i0 + 1u] = pc.mean + pc.stddev * (rr * sin(theta));
+    }
+}

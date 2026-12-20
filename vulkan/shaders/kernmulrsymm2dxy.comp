@@ -1,0 +1,50 @@
+// Vulkan compute port of mumax3 cuda/kernmulrsymm2dxy.cu
+//
+// 2D in-plane kernel multiplication. Same y-mirroring as kernmulrsymm2dz, but
+// Kxy carries a sign flip in the mirrored half (it is odd in y), while Kxx and
+// Kyy do not.
+//
+// fftMx/fftMy are interleaved complex; the three kernel arrays are real.
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) buffer BufMx { float fftMx[]; }; // in/out
+layout(set = 0, binding = 1, std430) buffer BufMy { float fftMy[]; }; // in/out
+layout(set = 0, binding = 2, std430) buffer BufKxx { float fftKxx[]; };
+layout(set = 0, binding = 3, std430) buffer BufKyy { float fftKyy[]; };
+layout(set = 0, binding = 4, std430) buffer BufKxy { float fftKxy[]; };
+
+layout(push_constant) uniform PC {
+    int Nx; // 0
+    int Ny; // 4
+} pc;
+
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny) return;
+
+    int I = id.y * pc.Nx + id.x;
+    int e = 2 * I;
+
+    float reMx = fftMx[e];
+    float imMx = fftMx[e + 1];
+    float reMy = fftMy[e];
+    float imMy = fftMy[e + 1];
+
+    float fxy = 1.0;
+    int iy = id.y;
+    if (iy > pc.Ny / 2) {
+        iy = pc.Ny - iy;
+        fxy = -fxy;
+    }
+    I = iy * pc.Nx + id.x;
+
+    float Kxx = fftKxx[I];
+    float Kyy = fftKyy[I];
+    float Kxy = fxy * fftKxy[I];
+
+    fftMx[e]     = reMx * Kxx + reMy * Kxy;
+    fftMx[e + 1] = imMx * Kxx + imMy * Kxy;
+    fftMy[e]     = reMx * Kxy + reMy * Kyy;
+    fftMy[e + 1] = imMx * Kxy + imMy * Kyy;
+}

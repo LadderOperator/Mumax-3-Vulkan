@@ -1,0 +1,136 @@
+// Vulkan compute port of mumax3 cuda/topologicalcharge-lattice.cu
+//
+// Topological charge density via the SOLID ANGLE subtended by the triangle of
+// three spins (Berg-Lüscher lattice method; Boettcher et al. NJP 20, 103014
+// (2018)):
+//
+//   s = 2 * atan2( a . (b x c),  1 + a.b + a.c + b.c ) / (dx dy)
+//
+// A unit cell comprises two triangles, but s is site-dependent so the charge is
+// double-counted and averaged over four triangles. The diagonally-opposite
+// neighbour decides the weight: 1 if it is zero, 1/2 otherwise, to avoid
+// counting charges twice.
+//
+// PRECISION NOTE: atan2 is the least accurate builtin this port relies on —
+// the driver audit measured 345 ULP for it, versus 1 ULP for sqrt/log. That is
+// ~2e-5 radians of absolute error, which is why the test tolerance here is
+// looser than for the algebraic kernels. See precision-audit.md.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufS { float s[]; }; // = not +=
+layout(set = 0, binding = 1, std430) buffer BufMx { float mx[]; };
+layout(set = 0, binding = 2, std430) buffer BufMy { float my[]; };
+layout(set = 0, binding = 3, std430) buffer BufMz { float mz[]; };
+
+layout(push_constant) uniform PC {
+    float icxcy; // 0
+    int   Nx;    // 4
+    int   Ny;    // 8
+    int   Nz;    // 12
+    uint  PBC;   // 16
+} pc;
+
+// atan2g — IEEE 754 / C99 two-argument arctangent with the (0,0) case guarded.
+// Vulkan's atan(0,0) is implementation-defined (RADV returns 3*pi/4 where C
+// returns 0), so any kernel whose arguments can reach (0,0) must guard
+// explicitly. Inlined here because 3-master's shader loader has no
+// prelude-include mechanism; body identical to vkbackend/testdata/prelude.glsl.
+float atan2g(float y, float x) {
+    if (y == 0.0 && x == 0.0) return 0.0;
+    return atan(y, x);
+}
+
+bool is0(vec3 m) { return dot(m, m) == 0.0; }
+
+#define PBCx() ((pc.PBC & 1u) != 0u)
+#define PBCy() ((pc.PBC & 2u) != 0u)
+
+int idx(int ix, int iy, int iz) {
+    return (iz * pc.Ny + iy) * pc.Nx + ix;
+}
+int hclamp(int v, int n, bool pbc) {
+    if (pbc) return int(((v % n) + n) % n);
+    return min(v, n - 1);
+}
+int lclamp(int v, int n, bool pbc) {
+    if (pbc) return int(((v % n) + n) % n);
+    return max(v, 0);
+}
+
+// triangleCharge: the signed solid angle of the triangle (mi, mj, mk), times 2.
+// Argument order matters — it sets the sign of the chirality.
+//
+// The two-argument arctangent, NOT atan(numer/denom): it has range (-pi, pi]
+// and tracks the signs of both arguments, so it stays finite and correctly
+// signed when denom passes through zero. atan(numer/denom) would have range
+// (-pi/2, pi/2) and divide by zero — a materially different function, not a
+// stylistic variant.
+//
+// NAMING: C calls this atan2; GLSL spells the same function atan(y, x). There
+// is no atan2 in GLSL.
+float triangleCharge(vec3 mi, vec3 mj, vec3 mk) {
+    float numer = dot(mi, cross(mj, mk));
+    float denom = 1.0 + dot(mi, mj) + dot(mi, mk) + dot(mj, mk);
+    // atan2g, not atan: the guarded two-argument arctangent from prelude.glsl
+    // gives IEEE 754 / C99 semantics for the (0, 0) case, which this driver
+    // otherwise gets wrong (it returns 3*pi/4 where C returns 0).
+    return 2.0 * atan2g(numer, denom);
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    int i0 = idx(id.x, id.y, id.z);
+    vec3 m0 = vec3(mx[i0], my[i0], mz[i0]);
+
+    if (is0(m0)) {
+        s[i0] = 0.0;
+        return;
+    }
+
+    // indices of the 4 neighbours (counter clockwise)
+    int i1 = idx(hclamp(id.x + 1, pc.Nx, PBCx()), id.y, id.z); // (i+1, j)
+    int i2 = idx(id.x, hclamp(id.y + 1, pc.Ny, PBCy()), id.z); // (i, j+1)
+    int i3 = idx(lclamp(id.x - 1, pc.Nx, PBCx()), id.y, id.z); // (i-1, j)
+    int i4 = idx(id.x, lclamp(id.y - 1, pc.Ny, PBCy()), id.z); // (i, j-1)
+
+    vec3 m1 = vec3(mx[i1], my[i1], mz[i1]);
+    vec3 m2 = vec3(mx[i2], my[i2], mz[i2]);
+    vec3 m3 = vec3(mx[i3], my[i3], mz[i3]);
+    vec3 m4 = vec3(mx[i4], my[i4], mz[i4]);
+
+    float topcharge = 0.0;
+
+    // upper right
+    if ((id.x + 1 < pc.Nx || PBCx()) && (id.y + 1 < pc.Ny || PBCy())) {
+        int i_ = idx(hclamp(id.x + 1, pc.Nx, PBCx()), hclamp(id.y + 1, pc.Ny, PBCy()), id.z);
+        vec3 m_ = vec3(mx[i_], my[i_], mz[i_]);
+        float weight = is0(m_) ? 1.0 : 0.5;
+        topcharge += weight * triangleCharge(m0, m1, m2);
+    }
+    // upper left
+    if ((id.x - 1 >= 0 || PBCx()) && (id.y + 1 < pc.Ny || PBCy())) {
+        int i_ = idx(lclamp(id.x - 1, pc.Nx, PBCx()), hclamp(id.y + 1, pc.Ny, PBCy()), id.z);
+        vec3 m_ = vec3(mx[i_], my[i_], mz[i_]);
+        float weight = is0(m_) ? 1.0 : 0.5;
+        topcharge += weight * triangleCharge(m0, m2, m3);
+    }
+    // bottom left
+    if ((id.x - 1 >= 0 || PBCx()) && (id.y - 1 >= 0 || PBCy())) {
+        int i_ = idx(lclamp(id.x - 1, pc.Nx, PBCx()), lclamp(id.y - 1, pc.Ny, PBCy()), id.z);
+        vec3 m_ = vec3(mx[i_], my[i_], mz[i_]);
+        float weight = is0(m_) ? 1.0 : 0.5;
+        topcharge += weight * triangleCharge(m0, m3, m4);
+    }
+    // bottom right
+    if ((id.x + 1 < pc.Nx || PBCx()) && (id.y - 1 >= 0 || PBCy())) {
+        int i_ = idx(hclamp(id.x + 1, pc.Nx, PBCx()), lclamp(id.y - 1, pc.Ny, PBCy()), id.z);
+        vec3 m_ = vec3(mx[i_], my[i_], mz[i_]);
+        float weight = is0(m_) ? 1.0 : 0.5;
+        topcharge += weight * triangleCharge(m0, m4, m1);
+    }
+
+    s[i0] = pc.icxcy * topcharge;
+}

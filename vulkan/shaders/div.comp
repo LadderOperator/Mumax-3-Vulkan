@@ -1,0 +1,17 @@
+// Vulkan compute port of mumax3 cuda/div.cu — dst[i] = a[i] / b[i]
+//
+// The CUDA kernel guards the division: when b[i] is exactly zero it writes 0
+// rather than dividing. That behaviour is part of the contract (callers rely on
+// it not producing NaN/Inf), so it is reproduced here.
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) buffer BufDst { float dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufA   { float a[]; };
+layout(set = 0, binding = 2, std430) buffer BufB   { float b[]; };
+layout(push_constant) uniform PC { int N; } pc;
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i < uint(pc.N)) {
+        dst[i] = (b[i] != 0.0) ? (a[i] / b[i]) : 0.0;
+    }
+}

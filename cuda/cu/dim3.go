@@ -1,3 +1,5 @@
+//go:build !vulkan
+
 package cu
 
 type Dim3 struct {

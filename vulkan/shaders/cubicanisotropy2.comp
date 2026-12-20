@@ -1,0 +1,98 @@
+// Vulkan compute port of mumax3 cuda/cubicanisotropy2.cu
+//
+// Adds the cubic magnetocrystalline anisotropy field to B (accumulates).
+// u3 = u1 x u2 is the third axis, perpendicular to the two supplied axes.
+//
+// All coefficient arrays may be NULL in CUDA (=> uniform scalar); Vulkan cannot
+// bind a NULL SSBO so each gets a push-constant Null flag.
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufBx { float Bx[]; };  // +=
+layout(set = 0, binding = 1, std430) buffer BufBy { float By[]; };
+layout(set = 0, binding = 2, std430) buffer BufBz { float Bz[]; };
+layout(set = 0, binding = 3, std430) buffer BufMx { float mx[]; };
+layout(set = 0, binding = 4, std430) buffer BufMy { float my[]; };
+layout(set = 0, binding = 5, std430) buffer BufMz { float mz[]; };
+layout(set = 0, binding = 6, std430) buffer BufMs { float Ms_[]; };  // dummy when MsNull
+layout(set = 0, binding = 7, std430) buffer BufK1 { float k1_[]; };  // dummy when K1Null
+layout(set = 0, binding = 8, std430) buffer BufK2 { float k2_[]; };
+layout(set = 0, binding = 9, std430) buffer BufK3 { float k3_[]; };
+layout(set = 0, binding = 10, std430) buffer BufC1x { float c1x_[]; }; // dummy when CNull
+layout(set = 0, binding = 11, std430) buffer BufC1y { float c1y_[]; };
+layout(set = 0, binding = 12, std430) buffer BufC1z { float c1z_[]; };
+layout(set = 0, binding = 13, std430) buffer BufC2x { float c2x_[]; };
+layout(set = 0, binding = 14, std430) buffer BufC2y { float c2y_[]; };
+layout(set = 0, binding = 15, std430) buffer BufC2z { float c2z_[]; };
+
+layout(push_constant) uniform PC {
+    float Ms_mul;   // 0
+    float k1_mul;   // 4
+    float k2_mul;   // 8
+    float k3_mul;   // 12
+    float c1x_mul;  // 16
+    float c1y_mul;  // 20
+    float c1z_mul;  // 24
+    float c2x_mul;  // 28
+    float c2y_mul;  // 32
+    float c2z_mul;  // 36
+    int   N;        // 40
+    uint  MsNull;   // 44
+    uint  K1Null;   // 48
+    uint  K2Null;   // 52
+    uint  K3Null;   // 56
+    uint  C1Null;   // 60
+    uint  C2Null;   // 64
+} pc;
+
+#define AMUL(arr, mul, i, isNull) \
+    ((isNull == 1u) ? (mul) : ((mul) * arr[i]))
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(pc.N)) return;
+
+    float tmpMs;
+    float invMs = ((tmpMs = AMUL(Ms_, pc.Ms_mul, i, pc.MsNull)) == 0.0) ? 0.0 : 1.0 / tmpMs;
+
+    float k1 = AMUL(k1_, pc.k1_mul, i, pc.K1Null) * invMs;
+    float k2 = AMUL(k2_, pc.k2_mul, i, pc.K2Null) * invMs;
+    float k3 = AMUL(k3_, pc.k3_mul, i, pc.K3Null) * invMs;
+
+    vec3 u1 = vec3(AMUL(c1x_, pc.c1x_mul, i, pc.C1Null),
+                   AMUL(c1y_, pc.c1y_mul, i, pc.C1Null),
+                   AMUL(c1z_, pc.c1z_mul, i, pc.C1Null));
+    vec3 u2 = vec3(AMUL(c2x_, pc.c2x_mul, i, pc.C2Null),
+                   AMUL(c2y_, pc.c2y_mul, i, pc.C2Null),
+                   AMUL(c2z_, pc.c2z_mul, i, pc.C2Null));
+
+    float l1 = length(u1);
+    if (l1 != 0.0) u1 /= l1;
+    float l2 = length(u2);
+    if (l2 != 0.0) u2 /= l2;
+
+    vec3 u3 = cross(u1, u2);   // third axis perpendicular to u1, u2
+
+    vec3 m = vec3(mx[i], my[i], mz[i]);
+    float u1m = dot(u1, m);
+    float u2m = dot(u2, m);
+    float u3m = dot(u3, m);
+
+    float u1m2 = u1m * u1m, u2m2 = u2m * u2m, u3m2 = u3m * u3m;
+    float u1m4 = u1m2 * u1m2, u2m4 = u2m2 * u2m2, u3m4 = u3m2 * u3m2;
+    float u1m3 = u1m2 * u1m,  u2m3 = u2m2 * u2m,  u3m3 = u3m2 * u3m;
+
+    vec3 B = -2.0 * k1 * ((u2m2 + u3m2) * (u1m * u1) +
+                          (u1m2 + u3m2) * (u2m * u2) +
+                          (u1m2 + u2m2) * (u3m * u3))
+           - 2.0 * k2 * ((u2m2 * u3m2) * (u1m * u1) +
+                         (u1m2 * u3m2) * (u2m * u2) +
+                         (u1m2 * u2m2) * (u3m * u3))
+           - 4.0 * k3 * ((u2m4 + u3m4) * (u1m3 * u1) +
+                         (u1m4 + u3m4) * (u2m3 * u2) +
+                         (u1m4 + u2m4) * (u3m3 * u3));
+
+    Bx[i] += B.x;
+    By[i] += B.y;
+    Bz[i] += B.z;
+}

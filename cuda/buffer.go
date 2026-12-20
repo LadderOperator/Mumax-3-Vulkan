@@ -1,3 +1,5 @@
+//go:build !vulkan
+
 package cuda
 
 // Pool of re-usable GPU buffers.

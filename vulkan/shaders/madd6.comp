@@ -1,0 +1,28 @@
+// Vulkan compute port of mumax3 cuda/madd6.cu
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufDst  { float dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufSrc1 { float src1[]; };
+layout(set = 0, binding = 2, std430) buffer BufSrc2 { float src2[]; };
+layout(set = 0, binding = 3, std430) buffer BufSrc3 { float src3[]; };
+layout(set = 0, binding = 4, std430) buffer BufSrc4 { float src4[]; };
+layout(set = 0, binding = 5, std430) buffer BufSrc5 { float src5[]; };
+layout(set = 0, binding = 6, std430) buffer BufSrc6 { float src6[]; };
+
+layout(push_constant) uniform PC {
+    float fac1;
+    float fac2;
+    float fac3;
+    float fac4;
+    float fac5;
+    float fac6;
+    int   N;
+} pc;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i < uint(pc.N)) {
+        dst[i] = pc.fac1*src1[i] + (pc.fac2*src2[i]) + (pc.fac3*src3[i]) + (pc.fac4*src4[i]) + (pc.fac5*src5[i]) + (pc.fac6*src6[i]);
+    }
+}

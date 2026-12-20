@@ -1,3 +1,5 @@
+//go:build !vulkan
+
 // Package cuda provides GPU interaction
 package cuda
 

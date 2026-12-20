@@ -1,0 +1,41 @@
+// Vulkan compute port of mumax3 cuda/kernmulrsymm2dz.cu
+//
+// 2D out-of-plane kernel multiplication: Mz = Kzz * Mz.
+//
+// The kernel is stored only for the first half of the y axis and reconstructed
+// by mirroring: iy > Ny/2 folds to Ny-iy. Unlike kernmulrsymm3d there is no
+// sign factor here — Kzz is even in y.
+//
+// fftMz is interleaved complex (2 floats per element); fftKzz is real.
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) buffer BufMz { float fftMz[]; }; // in/out
+layout(set = 0, binding = 1, std430) buffer BufKzz { float fftKzz[]; };
+
+layout(push_constant) uniform PC {
+    int Nx; // 0
+    int Ny; // 4
+} pc;
+
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny) return;
+
+    int I = id.y * pc.Nx + id.x;
+    int e = 2 * I;
+
+    float reMz = fftMz[e];
+    float imMz = fftMz[e + 1];
+
+    int iy = id.y;
+    if (iy > pc.Ny / 2) {
+        iy = pc.Ny - iy;
+    }
+    I = iy * pc.Nx + id.x;
+
+    float Kzz = fftKzz[I];
+
+    fftMz[e]     = reMz * Kzz;
+    fftMz[e + 1] = imMz * Kzz;
+}

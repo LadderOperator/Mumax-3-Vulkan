@@ -1,0 +1,39 @@
+// Vulkan compute port of mumax3 cuda/llnoprecess.cu
+//
+// Landau-Lifshitz torque WITHOUT precession:
+//   torque = -m x (m x H)
+//
+// Like lltorque2.comp this ASSIGNS tx/ty/tz rather than accumulating into
+// them, so the buffers must be zero-filled before the dispatch if the caller
+// wants a clean result.
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufTx { float tx[]; }; // = not +=
+layout(set = 0, binding = 1, std430) buffer BufTy { float ty[]; };
+layout(set = 0, binding = 2, std430) buffer BufTz { float tz[]; };
+layout(set = 0, binding = 3, std430) buffer BufMx { float mx[]; };
+layout(set = 0, binding = 4, std430) buffer BufMy { float my[]; };
+layout(set = 0, binding = 5, std430) buffer BufMz { float mz[]; };
+layout(set = 0, binding = 6, std430) buffer BufHx { float hx[]; };
+layout(set = 0, binding = 7, std430) buffer BufHy { float hy[]; };
+layout(set = 0, binding = 8, std430) buffer BufHz { float hz[]; };
+
+layout(push_constant) uniform PC {
+    int N; // 0
+} pc;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(pc.N)) return;
+
+    vec3 m = vec3(mx[i], my[i], mz[i]);
+    vec3 H = vec3(hx[i], hy[i], hz[i]);
+
+    vec3 mxH = cross(m, H);
+    vec3 torque = -cross(m, mxH);
+
+    tx[i] = torque.x;
+    ty[i] = torque.y;
+    tz[i] = torque.z;
+}

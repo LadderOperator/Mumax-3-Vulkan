@@ -30,3 +30,31 @@ copyright Google Inc., Jeff R. Allen, Rémy Oudompheng, Roger Peppe,
 licensed under the FreeType License or the GNU General Public License (GPL), version 2 or later. 
 
 Mumax3 uses CUDA libraries, copyright NVIDIA.
+
+------------------------------------------------------------------------
+
+mumax-3-vulkan fork — Vulkan GPU backend
+Copyright (C) 2025-2026 the mumax-3-vulkan authors.
+
+This fork adds a Vulkan GPU backend to mumax³ v3.12. The Vulkan-backend
+source added by this fork — the vulkan/ package, cuda/vk_*.go, the GLSL
+compute shaders under vulkan/shaders/, and the VkFFT C shim under
+vkfft-shim/ (excluding the vendored VkFFT library itself) — is copyright
+the mumax-3-vulkan authors and, as a derivative work of mumax³, is
+licensed under the GNU General Public License version 3, as above.
+
+Third-party components used by the Vulkan backend:
+
+- VkFFT (https://github.com/DTolm/VkFFT), MIT License,
+  Copyright (c) 2020-present Dmitrii Tolmachev. It is vendored under
+  vkfft-shim/VkFFT/ and its license text is retained there. The MIT
+  license is compatible with the GNU GPL version 3.
+
+- Google shaderc (https://github.com/google/shaderc), Apache License 2.0.
+  It is used as a build-time dependency to compile GLSL shaders to SPIR-V
+  and is not redistributed in this repository.
+
+- The Vulkan loader and Vulkan headers are provided by the GPU driver /
+  Vulkan SDK at build and run time and are not redistributed here.
+
+Vulkan and the Vulkan logo are trademarks of The Khronos Group Inc.

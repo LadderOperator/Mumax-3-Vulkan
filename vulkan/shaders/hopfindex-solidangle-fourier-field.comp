@@ -1,0 +1,65 @@
+#version 450
+// Vulkan compute port of
+//   3-master/cuda/hopfindex-solidangle-fourier-field.cu
+//
+// Reconstructs the full Fourier array for negative wavenumbers from the
+// half stored by an R2C transform, using Hermitian symmetry:
+//   F(-kx, -ky, -kz) = F(kx, ky, kz)*
+//
+// The partial (stored) array has Nx/2+1 entries along x; the full array has Nx.
+// Pure data movement — no arithmetic beyond the imaginary-part sign flip.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufFxP { float fftFx_partial[]; };
+layout(set = 0, binding = 1, std430) buffer BufFyP { float fftFy_partial[]; };
+layout(set = 0, binding = 2, std430) buffer BufFzP { float fftFz_partial[]; };
+layout(set = 0, binding = 3, std430) buffer BufFx  { float fftFx[]; }; // = not +=
+layout(set = 0, binding = 4, std430) buffer BufFy  { float fftFy[]; };
+layout(set = 0, binding = 5, std430) buffer BufFz  { float fftFz[]; };
+
+layout(push_constant) uniform PC {
+    int Nx; // 0
+    int Ny; // 4
+    int Nz; // 8
+} pc;
+
+int idx(int ix, int iy, int iz) {
+    return (iz * pc.Ny + iy) * pc.Nx + ix;
+}
+int idxP(int ix, int iy, int iz) {
+    return (iz * pc.Ny + iy) * (pc.Nx / 2 + 1) + ix;
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+
+    int I = idx(id.x, id.y, id.z);
+    int e = 2 * I;
+
+    if (id.x <= pc.Nx / 2) {
+        int eP = 2 * idxP(id.x, id.y, id.z);
+        fftFx[e]     = fftFx_partial[eP];
+        fftFx[e + 1] = fftFx_partial[eP + 1];
+        fftFy[e]     = fftFy_partial[eP];
+        fftFy[e + 1] = fftFy_partial[eP + 1];
+        fftFz[e]     = fftFz_partial[eP];
+        fftFz[e + 1] = fftFz_partial[eP + 1];
+    } else {
+        // (N - i) % N, NOT (i - N) % N: both C and GLSL keep the sign of the
+        // dividend, so the latter yields a negative index.
+        int ixNeg = (pc.Nx - id.x) % pc.Nx;
+        int iyNeg = (pc.Ny - id.y) % pc.Ny;
+        int izNeg = (pc.Nz - id.z) % pc.Nz;
+
+        int eNeg = 2 * idxP(ixNeg, iyNeg, izNeg);
+
+        // F(-k) = F(k)* : real part unchanged, imaginary part negated.
+        fftFx[e]     =  fftFx_partial[eNeg];
+        fftFx[e + 1] = -fftFx_partial[eNeg + 1];
+        fftFy[e]     =  fftFy_partial[eNeg];
+        fftFy[e + 1] = -fftFy_partial[eNeg + 1];
+        fftFz[e]     =  fftFz_partial[eNeg];
+        fftFz[e + 1] = -fftFz_partial[eNeg + 1];
+    }
+}

@@ -1,0 +1,24 @@
+// Vulkan compute port of mumax3 cuda/phi.cu
+//
+// phi = atan2(my, mx) per cell. Pure per-cell, no neighbours.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer BufPhi { float phi[]; };
+layout(set = 0, binding = 1, std430) buffer BufMx  { float mx[]; };
+layout(set = 0, binding = 2, std430) buffer BufMy  { float my[]; };
+
+layout(push_constant) uniform PC {
+    int Nx;  // 0
+    int Ny;  // 4
+    int Nz;  // 8
+} pc;
+
+int idx(int x, int y, int z) { return x + pc.Nx * (y + pc.Ny * z); }
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= pc.Nx || id.y >= pc.Ny || id.z >= pc.Nz) return;
+    int I = idx(id.x, id.y, id.z);
+    phi[I] = atan(my[I], mx[I]);   // atan2f
+}

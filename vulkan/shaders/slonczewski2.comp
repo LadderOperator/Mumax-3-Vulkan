@@ -1,0 +1,124 @@
+// Vulkan compute port of mumax3 cuda/slonczewski2.cu
+//
+// Slonczewski spin-transfer torque.
+//
+//   beta    = (HBAR/QE) * J / (thickness * Ms)
+//   epsilon = pol * lambda^2 / ((lambda^2+1) + (lambda^2-1) p.m)
+//   A = beta*epsilon ; B = beta*epsilonPrime
+//   torque = gilb*(A + alpha*B) * m x (p x m) + gilb*(B - alpha*A) * (p x m)
+//
+// ACCUMULATES into tx/ty/tz.
+//
+// Documented deviations from the CUDA source:
+//
+//  1. amul() NULL-means-scalar cannot be expressed with a NULL SSBO in Vulkan,
+//     so each optional array carries a Null flag in the push block.
+//
+//  2. HBAR/QE is a compile-time double expression in CUDA. As in zhangli2.comp
+//     the host evaluates it in float64 and passes it in, so the comparison
+//     isolates float32 arithmetic from the constant.
+//
+//  3. `normalized(vmul(...))` in CUDA calls len(a) twice. len() is
+//     sqrt(dot(a,a)); the port computes it once into a local. Same value,
+//     fewer instructions.
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufTx { float tx[]; }; // += not =
+layout(set = 0, binding = 1, std430) buffer BufTy { float ty[]; };
+layout(set = 0, binding = 2, std430) buffer BufTz { float tz[]; };
+layout(set = 0, binding = 3, std430) buffer BufMx { float mx[]; };
+layout(set = 0, binding = 4, std430) buffer BufMy { float my[]; };
+layout(set = 0, binding = 5, std430) buffer BufMz { float mz[]; };
+layout(set = 0, binding = 6, std430) buffer BufMs { float Ms_[]; };
+layout(set = 0, binding = 7, std430) buffer BufJz { float jz_[]; };
+layout(set = 0, binding = 8, std430) buffer BufPx { float px_[]; };
+layout(set = 0, binding = 9, std430) buffer BufPy { float py_[]; };
+layout(set = 0, binding = 10, std430) buffer BufPz { float pz_[]; };
+layout(set = 0, binding = 11, std430) buffer BufA { float alpha_[]; };
+layout(set = 0, binding = 12, std430) buffer BufPol { float pol_[]; };
+layout(set = 0, binding = 13, std430) buffer BufLam { float lambda_[]; };
+layout(set = 0, binding = 14, std430) buffer BufEP { float epsPrime_[]; };
+layout(set = 0, binding = 15, std430) buffer BufTh { float thickness_[]; };
+
+layout(push_constant) uniform PC {
+    float Ms_mul;         // 0
+    float jz_mul;         // 4
+    float px_mul;         // 8
+    float py_mul;         // 12
+    float pz_mul;         // 16
+    float alpha_mul;      // 20
+    float pol_mul;        // 24
+    float lambda_mul;     // 28
+    float epsPrime_mul;   // 32
+    float thickness_mul;  // 36
+    float meshThickness;  // 40
+    float freeLayerPos;   // 44
+    int   N;              // 48
+    float hbarOverQe;     // 52
+    uint  MsNull;         // 56
+    uint  JzNull;         // 60
+    uint  PxNull;         // 64
+    uint  PyNull;         // 68
+    uint  PzNull;         // 72
+    uint  AlphaNull;      // 76
+    uint  PolNull;        // 80
+    uint  LamNull;        // 84
+    uint  EPNull;         // 88
+    uint  ThNull;         // 92
+} pc;
+
+#define AMUL(arr, mul, i, isNull) \
+    ((isNull == 1u) ? (mul) : ((mul) * arr[i]))
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(pc.N)) return;
+
+    vec3 m = vec3(mx[i], my[i], mz[i]);
+    float J = AMUL(jz_, pc.jz_mul, i, pc.JzNull);
+
+    vec3 praw = vec3(
+        AMUL(px_, pc.px_mul, i, pc.PxNull),
+        AMUL(py_, pc.py_mul, i, pc.PyNull),
+        AMUL(pz_, pc.pz_mul, i, pc.PzNull));
+
+    // normalized(): CUDA evaluates len(a) twice; hoisted here.
+    float veclen = (length(praw) != 0.0) ? 1.0 / length(praw) : 0.0;
+    vec3 p = veclen * praw;
+
+    float Ms           = AMUL(Ms_,        pc.Ms_mul,        i, pc.MsNull);
+    float alpha        = AMUL(alpha_,     pc.alpha_mul,     i, pc.AlphaNull);
+    float pol          = AMUL(pol_,       pc.pol_mul,       i, pc.PolNull);
+    float lambda       = AMUL(lambda_,    pc.lambda_mul,    i, pc.LamNull);
+    float epsilonPrime = AMUL(epsPrime_,  pc.epsPrime_mul,  i, pc.EPNull);
+
+    float thickness = AMUL(thickness_, pc.thickness_mul, i, pc.ThNull);
+    if (thickness == 0.0) {
+        thickness = pc.meshThickness;
+    }
+    thickness *= pc.freeLayerPos;
+
+    if (J == 0.0 || Ms == 0.0) {
+        return;
+    }
+
+    float beta    = pc.hbarOverQe * (J / (thickness * Ms));
+    float lambda2 = lambda * lambda;
+    float epsilon = pol * lambda2 /
+                    ((lambda2 + 1.0) + (lambda2 - 1.0) * dot(p, m));
+
+    float A = beta * epsilon;
+    float B = beta * epsilonPrime;
+
+    float gilb     = 1.0 / (1.0 + alpha * alpha);
+    float mxpxmFac = gilb * (A + alpha * B);
+    float pxmFac   = gilb * (B - alpha * A);
+
+    vec3 pxm   = cross(p, m);
+    vec3 mxpxm = cross(m, pxm);
+
+    tx[i] += mxpxmFac * mxpxm.x + pxmFac * pxm.x;
+    ty[i] += mxpxmFac * mxpxm.y + pxmFac * pxm.y;
+    tz[i] += mxpxmFac * mxpxm.z + pxmFac * pxm.z;
+}

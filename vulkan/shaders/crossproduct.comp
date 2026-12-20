@@ -1,0 +1,21 @@
+// Vulkan compute port of mumax3 cuda/crossproduct.cu
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) buffer BufDstX { float dx[]; };
+layout(set = 0, binding = 1, std430) buffer BufDstY { float dy[]; };
+layout(set = 0, binding = 2, std430) buffer BufDstZ { float dz[]; };
+layout(set = 0, binding = 3, std430) buffer BufAx   { float ax[]; };
+layout(set = 0, binding = 4, std430) buffer BufAy   { float ay[]; };
+layout(set = 0, binding = 5, std430) buffer BufAz   { float az[]; };
+layout(set = 0, binding = 6, std430) buffer BufBx   { float bx[]; };
+layout(set = 0, binding = 7, std430) buffer BufBy   { float by[]; };
+layout(set = 0, binding = 8, std430) buffer BufBz   { float bz[]; };
+layout(push_constant) uniform PC { int N; } pc;
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i < uint(pc.N)) {
+        dx[i] = ay[i]*bz[i] - az[i]*by[i];
+        dy[i] = az[i]*bx[i] - ax[i]*bz[i];
+        dz[i] = ax[i]*by[i] - ay[i]*bx[i];
+    }
+}
