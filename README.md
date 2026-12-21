@@ -49,6 +49,13 @@ memory pool auto-detects **unified** (APU/iGPU, host-visible device memory) vers
 **non-unified** (discrete GPU) memory architectures and picks a mapped or staged policy
 accordingly.
 
+## Download
+
+- **Release page**: [v3.12-vulkan (EXPERIMENTAL)](https://git.nju.edu.cn/ldm/mumax-3-vulkan/-/releases/v3.12-vulkan)
+- **Windows binary** (`mumax3.exe` + `vulkan-1.dll`): [mumax3.12_windows_vulkan.zip](https://git.nju.edu.cn/uploads/d368791fc6eb96b5908adeec50efec6b/mumax3.12_windows_vulkan.zip)
+
+Linux builds are currently built from source (see [Building](#building)).
+
 ## Status
 
 - Passes the mumax³ self-verifying script suite: **171 / 176** scripts PASS.
@@ -57,6 +64,10 @@ accordingly.
   1 (`relax-stress.mx3`) is a deliberately heavy stress test — not correctness defects.
 - Validated on an AMD Ryzen AI Max+ / Radeon 8060S APU (integrated GPU, unified memory,
   Linux/RADV). The staged (discrete-GPU) memory path is validated by policy override.
+- **Reference benchmark position**: `bench/bench.mx3` (Heun, 2048×2048) measures
+  **1.37e8 cells·evals/s** on this APU, placing it around the GTX 980 / Quadro M5000
+  level — about **13th / 56** in `bench/gpus.txt`. This is a cross-vendor, cross-backend
+  reference, not a strict CUDA comparison.
 
 ## Disclaimer and limitations
 
