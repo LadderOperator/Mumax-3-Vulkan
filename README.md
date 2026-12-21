@@ -85,11 +85,22 @@ accordingly.
 
 ### Prerequisites
 
-- **Go** 1.22 or newer.
-- **A C/C++ toolchain for cgo** — on Linux `gcc`/`g++`; on Windows [mingw-w64](https://www.mingw-w64.org/) or MSVC.
-- **Vulkan loader + headers** — `libvulkan.so` (Linux) / `vulkan-1.dll` + import library (Windows), plus `vulkan/vulkan.h`. These ship with any recent GPU driver and the [Vulkan SDK](https://vulkan.lunarg.com/).
-- **shaderc** — for GLSL → SPIR-V compilation (`shaderc_combined`). Pre-built binaries are available from the [shaderc releases](https://github.com/google/shaderc/releases), or build it from source.
+- **Go** 1.22.4 or newer (`go.mod`). On Windows the MSVC cgo path needs **Go ≥ 1.26**, and **Go 1.27+** is recommended (it avoids the `-mthreads` issue with clang).
+- **A C/C++ toolchain for cgo** — on Linux `gcc`/`g++`; on Windows MSVC (Visual Studio 2022 Build Tools) with the **LLVM (clang) component**, see [Building on Windows](#building-on-windows-msvc--vcpkg--msbuild).
+- **Vulkan loader + headers** — `libvulkan.so` (Linux) / `vulkan-1.dll` + import library (Windows), plus `vulkan/vulkan.h`. These ship with any recent GPU driver, the [Vulkan SDK](https://vulkan.lunarg.com/), or the vcpkg `vulkan` port on Windows.
+- **shaderc** — for GLSL → SPIR-V compilation (`shaderc_combined`). Pre-built binaries are available from the [shaderc releases](https://github.com/google/shaderc/releases), build it from source, or install it through vcpkg on Windows.
 - **C++17 compiler** — to build the VkFFT shim (same toolchain as cgo).
+
+### Build tags and switches
+
+| Switch | Effect |
+|---|---|
+| *(none)* | Original CUDA backend (default, unchanged upstream). |
+| `-tags vulkan` | Build the Vulkan backend instead of CUDA. |
+| `-ldflags "-X main.commitHash=<hash>"` | Stamps the git commit into the start-up banner's `commit hash:` line (done automatically by `build.proj`). |
+| `-ldflags "-X main.vkfftShimID=<hash>"` | Content hash of the VkFFT shim library. Go's build cache does not track libraries passed via `-l`, so this forces a relink when only the shim changed (`build.proj` computes it with `git hash-object`). |
+
+The Vulkan backend's per-OS linker flags live in `vulkan/cgo_unix.go` and `vulkan/cgo_windows.go`, so the same `-tags vulkan` build works on both platforms once the libraries in the search path match the platform.
 
 ### 1. Build the VkFFT shim
 
@@ -110,11 +121,95 @@ bash build.sh                                 # -> build/libvkfftshim.a
 go build -tags vulkan -o mumax3 ./cmd/mumax3/
 ```
 
-> **Note on include/library paths.** The cgo directives in `vulkan/*.go` reference the
-> Vulkan loader and shaderc by path. On a fresh system you may need to point the build at
-> your own installations — either by editing those directives, or by exporting
-> `CGO_CFLAGS` / `CGO_LDFLAGS` (cgo combines these with the in-source directives). The
-> `vkfft-shim/build.sh` script above already accepts the paths via environment variables.
+> **Note on include/library paths.** The cgo linkage lives in `vulkan/cgo_unix.go`
+> (portable library names: `-lvulkan -lshaderc_combined -lvkfftshim`) and
+> `vulkan/cgo_windows.go` (the MSVC/vcpkg library set). Only `vkfft-shim/build` is
+> referenced by a repo-relative path. On a Linux system where the loader or shaderc
+> live in a non-standard prefix, point the build at them through environment
+> variables instead of editing source: `CGO_CFLAGS=-I<prefix>/include`,
+> `CGO_LDFLAGS=-L<prefix>/lib` (cgo combines these with the in-source directives),
+> and the same paths via `VULKAN_INC` / `VULKAN_LIB` / `SHADERC_DIR` for
+> `vkfft-shim/build.sh`. Note that `build.sh` itself ships with placeholder defaults
+> pointing at a developer's local install tree — always set those variables explicitly.
+
+### Building on Windows (MSVC + vcpkg + MSBuild)
+
+On Windows the Vulkan backend is built end-to-end with MSBuild, using vcpkg in
+manifest mode for the Vulkan/shaderc dependencies and the MSVC LLVM clang +
+lld-link toolchain for cgo. `build.proj` at the repo root drives all steps.
+
+**One-time machine setup** (vcpkg side):
+
+```bat
+set VCPKG_ROOT=C:\vcpkg
+cd /d %VCPKG_ROOT% && bootstrap-vcpkg.bat && vcpkg integrate install
+setx VCPKG_ROOT "%VCPKG_ROOT%"
+setx PATH "%PATH%;%VCPKG_ROOT%"
+```
+
+**Prerequisites on the machine:**
+
+- **Visual Studio 2022 Build Tools** (or VS 2022) with the **LLVM toolchain for
+  C++ development** component — this provides `clang` and `lld-link`; `vcvars64.bat`
+  puts `clang`/`lld-link`/`cl` on `PATH` and sets `INCLUDE`/`LIB`.
+- **Go** (1.27+ recommended, see above), full path or on `PATH`.
+- The repo declares its own dependencies in `vcpkg.json` (ports: `vulkan`, `shaderc`)
+  and `vcpkg-configuration.json` (registry baseline); MSBuild installs them into
+  `vcpkg_installed\x64-windows\` as a pre-build step of the VkFFT shim project.
+  Nothing needs to be installed globally beyond vcpkg itself.
+
+**Create `build.local.props`** in the repo root (git-ignored, machine-specific):
+
+```xml
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <VcpkgRoot>C:\vcpkg</VcpkgRoot>
+    <VSInstallDir>C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools</VSInstallDir>
+    <GoExe>C:\Program Files\Go\bin\go.exe</GoExe>
+  </PropertyGroup>
+</Project>
+```
+
+`VcpkgRoot` falls back to the `VCPKG_ROOT` environment variable when left empty;
+`VSInstallDir` must point to the VS install that has `VC\Auxiliary\Build\vcvars64.bat`
+and the LLVM component.
+
+**Build:**
+
+```bat
+msbuild build.proj          :: Release|x64 -> mumax3.exe + vulkan-1.dll
+msbuild build.proj -t:Clean :: remove mumax3.exe, vulkan-1.dll and vkfft-shim\build
+```
+
+> **Space-free build path required.** `cmd/go` splits `CGO_CFLAGS` / `CGO_LDFLAGS` on
+> whitespace, so a checkout path containing spaces (e.g. `D:\Tongzhou Ji\...`) breaks
+> the cgo invocation. Build through a junction instead (no admin needed):
+> ```bat
+> mklink /J C:\mumax-build "D:\path with spaces\mumax-3-vulkan"
+> msbuild C:\mumax-build\build.proj
+> ```
+> `build.proj` validates this and fails with the exact command to run.
+
+The four steps `build.proj` performs:
+
+1. **Validate** paths and the vcpkg manifest (`build.local.props`, `vcpkg.json`,
+   `vcvars64.bat`, space-free path).
+2. **Build the VkFFT shim** with `cl.exe` through `vkfft-shim\build.vcxproj`
+   (`VcpkgEnableManifest=true`, manifest auto-restore into `vcpkg_installed\`)
+   → `vkfft-shim\build\vkfftshim.lib`.
+3. **Build `mumax3.exe`** with `go build -tags vulkan`, driven by VS LLVM clang
+   (`x86_64-pc-windows-msvc`) + `lld-link`. `CC=clang`, and `CGO_CFLAGS`/
+   `CGO_LDFLAGS` point at the vcpkg tree; `-fuse-ld=lld` is passed through
+   `-ldflags=-extldflags=...` (Go's linker otherwise injects a GNU-ld-only script
+   that `lld-link` rejects). The toolchain also stamps the git commit and the shim
+   hash into the binary.
+4. **Deploy runtime**: copies the vcpkg `vulkan-1.dll` next to `mumax3.exe` so the
+   loader version is deterministic (a warning is emitted if it is missing; the GPU
+   driver's own loader would then be used).
+
+If `go build` is run by hand on Windows instead of through `build.proj`, the same
+environment is needed: `vcvars64.bat`, `CC=clang`, `CGO_CFLAGS=-I<vcpkg>\include`,
+`CGO_LDFLAGS=-L<vcpkg>\lib`, and `-ldflags="-extldflags=-fuse-ld=lld"`.
 
 ### Building the CUDA backend (original, unchanged)
 
@@ -131,12 +226,50 @@ instructions (NVIDIA driver, CUDA toolkit, `make`, Windows deploy script) see th
 ```
 
 The Vulkan backend is chosen automatically once built with `-tags vulkan`; `mumax3` will
-report `Vulkan backend` in its start-up banner. Useful environment variables:
+report `Vulkan backend` in its start-up banner.
 
-- `MUMAX3_VK_POOL_MB` — override the memory-pool size.
-- `MUMAX3_VK_POLICY=mapped|staged` — force the memory policy (for testing unified vs.
-  discrete-GPU paths).
-- `MUMAX3_VK_TIMERS=1` — print per-subsystem timing on exit.
+### Command-line switches
+
+```text
+mumax3 [flags] [script.mx3 ...]
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-http :35367` | `:35367` | Address to serve the web GUI on. Use `-http ""` to disable it (batch runs). |
+| `-o DIR` | `script.out` | Override the output directory (default is the script name without extension + `.out`). |
+| `-gpu N` | `0` | Select a single GPU by index. |
+| `-cache DIR` | OS temp dir | Kernel cache directory; empty string disables caching. |
+| `-f` | off | Force start: clean an existing output directory. |
+| `-i` | off | Open the web GUI in a browser interactively (also starts an interactive session when no script is given). |
+| `-paranoid` | off | Enable the demag convolution self-test when the demag convolution is set up (`cuda.NewDemag(..., selftest=true)`). |
+| `-sync` | off | Synchronize every GPU call (debug; very slow). Implies the per-call timing log. |
+| `-s` | off | Silent (kept for backwards compatibility). |
+| `-v` | **on** | Print the version banner. Use `-v=false` to suppress it. |
+| `-vet` | off | Only check input files for errors, do not run them. |
+| `-failfast` | off | When multiple scripts are given, stop the whole batch at the first failure. |
+| `-test` | off | Internal GPU-init self-test (exit 0 if the device initialized). |
+
+When several scripts are passed, they are run as a queue and a queue-overview web
+page is served on `-http` (each job gets the next port).
+
+### Environment variables (Vulkan backend)
+
+| Variable | Meaning |
+|---|---|
+| `MUMAX3_VK_POLICY=mapped\|staged` | Force the memory policy instead of auto-detecting: `mapped` = unified/host-visible device memory (APU/iGPU, ReBAR), `staged` = discrete-GPU device-local memory with a host-visible staging copy for HtoD/DtoH. Mainly for testing the other path on your hardware. Unset or `auto` = auto-detect. |
+| `MUMAX3_VK_POOL_MB=N` | Soft budget in MiB on the **sum** of all allocations. Unset = unlimited (recommended, the default). Each field is its own dedicated allocation, so the driver's single-allocation ceiling applies per field, not to the whole working set. |
+| `MUMAX3_VK_FREECACHE_MB=N` | Cap in MiB for the free-list buffer cache (default 1024 = 1 GiB). Freed buffers are cached so their addresses/tokens are reused; the cache is naturally bounded by peak usage. Set `0` to disable caching. |
+| `MUMAX3_VK_TIMERS=1` | Print per-subsystem timing on exit (or set the `-sync` flag). |
+| `MUMAX3_VK_MEMLOG=1` | Print memory accounting to stderr: pool usage, free-cache size, allocations ≥ 1 MiB, and the memory type/heap chosen for each buffer. Useful for tracing VRAM retention across mesh resizes and demag allocation. Any non-empty value except a false-y boolean enables it. |
+| `MUMAX3_VK_SYNC_TRACE=N` | Print a Go stack trace for the first `N` `Sync()` calls to stderr (debugging where the host waits on the GPU). |
+| `CUDA_AVAILABLE_DEVICES` | Device selection filter (upstream flag comment; used for advanced GPU selection with `-gpu`). |
+
+Sample debug run with full visibility:
+
+```bash
+MUMAX3_VK_TIMERS=1 MUMAX3_VK_MEMLOG=1 ./mumax3 -http "" -o out script.mx3
+```
 
 ## Third-party components and license
 
