@@ -68,16 +68,39 @@ Linux builds are currently built from source (see [Building](#building)).
 
 | Rank | Device | Throughput (cells·evals/s) |
 |---:|---|---:|
-| 43 | Quadro M5000 | 1.421e8 |
-| **44** | **Radeon 8060S (Vulkan APU)** | **1.372e8** |
-| 45 | GTX 980 | 1.322e8 |
-| 53 | Intel Arc 140T (Vulkan APU) | 5.972e7 |
-| 54 | GTX 860M | 5.528e7 |
+| 40 | GTX 1080 | 1.897e8 |
+| **41** | **RTX 2060 (Vulkan)** | **1.820e8** |
+| 42 | GTX 1070 | 1.703e8 |
+| 44 | Quadro M5000 | 1.421e8 |
+| **45** | **Radeon 8060S (Vulkan APU)** | **1.372e8** |
+| 46 | GTX 980 | 1.322e8 |
+| 54 | Intel Arc 140T (Vulkan APU) | 5.972e7 |
+| 55 | GTX 860M | 5.528e7 |
 
-Sorted fastest-first (rank #1 = highest throughput). The Vulkan APU entries place at
-about **44th / 57** (Radeon 8060S, GTX 980 / Quadro M5000 level) and **53rd / 57**
-(Intel Arc 140T, GTX 860M / GTX 1050 mobile level) in `bench/gpus.txt`. This is a
-cross-vendor, cross-backend reference, not a strict CUDA comparison.
+Sorted fastest-first (rank #1 = highest throughput). The Vulkan entries place at
+about **41st / 58** (RTX 2060, discrete GPU with `MUMAX3_VK_POLICY=staged`, GTX 1080 /
+GTX 1070 level), **45th / 58** (Radeon 8060S, GTX 980 / Quadro M5000 level) and
+**54th / 58** (Intel Arc 140T, GTX 860M / GTX 1050 mobile level) in `bench/gpus.txt`.
+The RTX 2060 Vulkan run also completes the 8192×8192 tier (7.16e7 cells·evals/s,
+~11.96 GiB peak VRAM). This is a cross-vendor, cross-backend reference, not a strict
+CUDA comparison.
+
+**RTX 2060 CUDA vs Vulkan comparison** (`bench/bench.mx3`):
+
+At 2048×2048, using the RTX 2060 rows in `bench/gpus.txt` (CUDA 2.847e8 vs Vulkan staged
+1.820e8):
+
+![RTX 2060 2048×2048 CUDA vs Vulkan](bench/rtx2060-gpus-2048-cuda-vs-vulkan.svg)
+
+Vulkan staged retains **63.9%** of the CUDA reference throughput (36.1% lower) at
+2048×2048. Across the full grid-size sweep on the same host (RTX 2060 12 GB; same-host CUDA
+2.640e8 at 2048×2048, used to isolate backend differences from SKU/clock/run-condition
+variation):
+
+![RTX 2060 CUDA vs Vulkan grid scaling](bench/rtx2060-scaling-cuda-vs-vulkan.svg)
+
+At 8192×8192 the 12 GB card is close to its VRAM limit and Vulkan drops to 28.1% of
+same-host CUDA throughput.
 
 ## Disclaimer and limitations
 
