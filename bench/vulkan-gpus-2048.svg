@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="360" viewBox="0 0 860 360">
+<style>
+text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #24292f; }
+.title { font-size: 18px; font-weight: 600; }
+.subtitle { font-size: 12px; fill: #57606a; }
+.axis { stroke: #8c959f; stroke-width: 1; }
+.grid { stroke: #d8dee4; stroke-width: 1; stroke-dasharray: 3 4; }
+.tick { font-size: 11px; fill: #57606a; }
+.label { font-size: 13px; }
+.value { font-size: 13px; font-weight: 600; }
+</style>
+<rect width="860" height="360" fill="#ffffff"/>
+<text x="24" y="28" class="title">Vulkan devices in bench/gpus.txt — 2048×2048 (4.19M cells)</text>
+<text x="24" y="48" class="subtitle">bench/bench.mx3, Heun solver · throughput in cells·evals/s</text>
+<text x="250.0" y="318" text-anchor="middle" class="tick">0M</text>
+<line x1="301.0" y1="78" x2="301.0" y2="298" class="grid"/>
+<text x="301.0" y="318" text-anchor="middle" class="tick">20M</text>
+<line x1="352.0" y1="78" x2="352.0" y2="298" class="grid"/>
+<text x="352.0" y="318" text-anchor="middle" class="tick">40M</text>
+<line x1="403.0" y1="78" x2="403.0" y2="298" class="grid"/>
+<text x="403.0" y="318" text-anchor="middle" class="tick">60M</text>
+<line x1="454.0" y1="78" x2="454.0" y2="298" class="grid"/>
+<text x="454.0" y="318" text-anchor="middle" class="tick">80M</text>
+<line x1="505.0" y1="78" x2="505.0" y2="298" class="grid"/>
+<text x="505.0" y="318" text-anchor="middle" class="tick">100M</text>
+<line x1="556.0" y1="78" x2="556.0" y2="298" class="grid"/>
+<text x="556.0" y="318" text-anchor="middle" class="tick">120M</text>
+<line x1="607.0" y1="78" x2="607.0" y2="298" class="grid"/>
+<text x="607.0" y="318" text-anchor="middle" class="tick">140M</text>
+<line x1="658.0" y1="78" x2="658.0" y2="298" class="grid"/>
+<text x="658.0" y="318" text-anchor="middle" class="tick">160M</text>
+<line x1="709.0" y1="78" x2="709.0" y2="298" class="grid"/>
+<text x="709.0" y="318" text-anchor="middle" class="tick">180M</text>
+<line x1="760.0" y1="78" x2="760.0" y2="298" class="grid"/>
+<text x="760.0" y="318" text-anchor="middle" class="tick">200M</text>
+<line x1="250" y1="78" x2="250" y2="298" class="axis"/>
+<line x1="250" y1="298" x2="760" y2="298" class="axis"/>
+<text x="505.0" y="344" text-anchor="middle" class="tick">throughput (cells·evals/s)</text>
+<text x="236" y="118.7" text-anchor="end" class="label">RTX 2060 (Vulkan)</text>
+<rect x="250.0" y="94.5" width="464.1" height="40.3" rx="3" fill="#d62728" opacity="0.88"/>
+<text x="722.1" y="118.7" class="value">182.0M</text>
+<text x="236" y="192.0" text-anchor="end" class="label">Radeon 8060S (Vulkan APU)</text>
+<rect x="250.0" y="167.8" width="349.8" height="40.3" rx="3" fill="#d62728" opacity="0.88"/>
+<text x="607.8" y="192.0" class="value">137.2M</text>
+<text x="236" y="265.3" text-anchor="end" class="label">Intel Arc 140T (Vulkan APU)</text>
+<rect x="250.0" y="241.2" width="152.3" height="40.3" rx="3" fill="#d62728" opacity="0.88"/>
+<text x="410.3" y="265.3" class="value">59.7M</text>
+</svg>

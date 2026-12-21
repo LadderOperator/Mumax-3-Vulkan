@@ -85,17 +85,16 @@ The RTX 2060 Vulkan run also completes the 8192×8192 tier (7.16e7 cells·evals/
 ~11.96 GiB peak VRAM). This is a cross-vendor, cross-backend reference, not a strict
 CUDA comparison.
 
-**RTX 2060 CUDA vs Vulkan comparison** (`bench/bench.mx3`):
+**Vulkan devices and CUDA comparison** (`bench/bench.mx3`):
 
-At 2048×2048, using the RTX 2060 rows in `bench/gpus.txt` (CUDA 2.847e8 vs Vulkan staged
-1.820e8):
+All Vulkan devices currently in `bench/gpus.txt` at 2048×2048:
 
-![RTX 2060 2048×2048 CUDA vs Vulkan](bench/rtx2060-gpus-2048-cuda-vs-vulkan.svg)
+![Vulkan devices benchmark](bench/vulkan-gpus-2048.svg)
 
-Vulkan staged retains **63.9%** of the CUDA reference throughput (36.1% lower) at
-2048×2048. Across the full grid-size sweep on the same host (RTX 2060 12 GB; same-host CUDA
-2.640e8 at 2048×2048, used to isolate backend differences from SKU/clock/run-condition
-variation):
+At 2048×2048, the RTX 2060 Vulkan staged entry (1.820e8) retains **63.9%** of the CUDA
+RTX 2060 reference in `bench/gpus.txt` (2.847e8, 36.1% lower). Across the full grid-size
+sweep on the same host (RTX 2060 12 GB; same-host CUDA 2.640e8 at 2048×2048, used to
+isolate backend differences from SKU/clock/run-condition variation):
 
 ![RTX 2060 CUDA vs Vulkan grid scaling](bench/rtx2060-scaling-cuda-vs-vulkan.svg)
 
