@@ -64,10 +64,16 @@ Linux builds are currently built from source (see [Building](#building)).
   1 (`relax-stress.mx3`) is a deliberately heavy stress test — not correctness defects.
 - Validated on an AMD Ryzen AI Max+ / Radeon 8060S APU (integrated GPU, unified memory,
   Linux/RADV). The staged (discrete-GPU) memory path is validated by policy override.
-- **Reference benchmark position**: `bench/bench.mx3` (Heun, 2048×2048) measures
-  **1.37e8 cells·evals/s** on this APU, placing it around the GTX 980 / Quadro M5000
-  level — about **13th / 56** in `bench/gpus.txt`. This is a cross-vendor, cross-backend
-  reference, not a strict CUDA comparison.
+**Benchmark position** (`bench/bench.mx3`, Heun, 2048×2048):
+
+| Rank | Device | Throughput (cells·evals/s) |
+|---:|---|---:|
+| 12 | GTX 980 | 1.322e8 |
+| **13** | **Radeon 8060S (Vulkan APU, this machine)** | **1.372e8** |
+| 14 | Quadro M5000 | 1.421e8 |
+
+The APU places around the GTX 980 / Quadro M5000 level — about **13th / 56** in
+`bench/gpus.txt`. This is a cross-vendor, cross-backend reference, not a strict CUDA comparison.
 
 ## Disclaimer and limitations
 
