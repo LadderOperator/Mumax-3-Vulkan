@@ -69,11 +69,14 @@ Linux builds are currently built from source (see [Building](#building)).
 | Rank | Device | Throughput (cells·evals/s) |
 |---:|---|---:|
 | 43 | Quadro M5000 | 1.421e8 |
-| **44** | **Radeon 8060S (Vulkan APU, this machine)** | **1.372e8** |
+| **44** | **Radeon 8060S (Vulkan APU)** | **1.372e8** |
 | 45 | GTX 980 | 1.322e8 |
+| 53 | Intel Arc 140T (Vulkan APU) | 5.972e7 |
+| 54 | GTX 860M | 5.528e7 |
 
-Sorted fastest-first (rank #1 = highest throughput). The APU places around the
-GTX 980 / Quadro M5000 level — about **44th / 56** in `bench/gpus.txt`. This is a
+Sorted fastest-first (rank #1 = highest throughput). The Vulkan APU entries place at
+about **44th / 57** (Radeon 8060S, GTX 980 / Quadro M5000 level) and **53rd / 57**
+(Intel Arc 140T, GTX 860M / GTX 1050 mobile level) in `bench/gpus.txt`. This is a
 cross-vendor, cross-backend reference, not a strict CUDA comparison.
 
 ## Disclaimer and limitations
