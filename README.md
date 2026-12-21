@@ -68,12 +68,13 @@ Linux builds are currently built from source (see [Building](#building)).
 
 | Rank | Device | Throughput (cells·evals/s) |
 |---:|---|---:|
-| 12 | GTX 980 | 1.322e8 |
-| **13** | **Radeon 8060S (Vulkan APU, this machine)** | **1.372e8** |
-| 14 | Quadro M5000 | 1.421e8 |
+| 43 | Quadro M5000 | 1.421e8 |
+| **44** | **Radeon 8060S (Vulkan APU, this machine)** | **1.372e8** |
+| 45 | GTX 980 | 1.322e8 |
 
-The APU places around the GTX 980 / Quadro M5000 level — about **13th / 56** in
-`bench/gpus.txt`. This is a cross-vendor, cross-backend reference, not a strict CUDA comparison.
+Sorted fastest-first (rank #1 = highest throughput). The APU places around the
+GTX 980 / Quadro M5000 level — about **44th / 56** in `bench/gpus.txt`. This is a
+cross-vendor, cross-backend reference, not a strict CUDA comparison.
 
 ## Disclaimer and limitations
 
