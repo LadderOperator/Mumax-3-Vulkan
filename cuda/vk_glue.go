@@ -185,15 +185,8 @@ func vkOnesBuf(n int) unsafe.Pointer {
 		return vkOnesTok
 	}
 	tok := MemAlloc(int64(n) * 4)
-	b := make([]byte, n*4)
-	for i := 0; i < n; i++ {
-		// float32 1.0 = 0x3F800000, little-endian
-		b[i*4+0] = 0x00
-		b[i*4+1] = 0x00
-		b[i*4+2] = 0x80
-		b[i*4+3] = 0x3F
-	}
-	if err := vkInitIfNeeded().HtoD(tok, b); err != nil {
+	// float32 1.0 = 0x3F800000; fill on the GPU so no n*4 host temp is created.
+	if err := vkInitIfNeeded().Fill(tok, 0x3F800000, int64(n)*4); err != nil {
 		panic("cuda (vulkan): ones buffer fill: " + err.Error())
 	}
 	if vkOnesTok != nil {

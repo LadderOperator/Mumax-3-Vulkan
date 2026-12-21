@@ -116,16 +116,9 @@ func Memset(s *data.Slice, val ...float32) {
 	for c, v := range val {
 		bytes := int64(s.Len()) * sizeofFloat32
 		bits := math.Float32bits(v)
-		pattern := make([]byte, sizeofFloat32)
-		pattern[0] = byte(bits)
-		pattern[1] = byte(bits >> 8)
-		pattern[2] = byte(bits >> 16)
-		pattern[3] = byte(bits >> 24)
-		data := make([]byte, bytes)
-		for off := 0; off < int(bytes); off += sizeofFloat32 {
-			copy(data[off:], pattern)
-		}
-		if err := vkPool.HtoD(s.DevPtr(c), data); err != nil {
+		// GPU-side fill: avoids allocating a host buffer as large as the
+		// field (up to ~1 GiB per component at 8192^2).
+		if err := vkPool.Fill(s.DevPtr(c), bits, bytes); err != nil {
 			panic(err)
 		}
 	}

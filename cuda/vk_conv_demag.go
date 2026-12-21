@@ -7,6 +7,10 @@
 package cuda
 
 import (
+	"runtime"
+	"runtime/debug"
+	"unsafe"
+
 	"github.com/mumax/3/data"
 	"github.com/mumax/3/util"
 )
@@ -30,10 +34,40 @@ func NewDemag(inputSize, PBC [3]int, kernel [3][3]*data.Slice, test bool) *Demag
 	c := new(DemagConvolution)
 	c.inputSize = inputSize
 	c.realKernSize = kernel[X][X].Size()
-	c.init(kernel)
+	load := func(i, j int) *data.Slice { return kernel[i][j] }
+	c.init(load, !test)
+	// The host kernel slices were uploaded (and, in normal runs, disabled)
+	// by init; kCmplx and fftKern are gone now too. Reclaim this transient
+	// host memory before the time-integration loop starts.
+	runtime.GC()
+	debug.FreeOSMemory()
 	if test {
 		testConvolution(c, PBC, kernel)
+		for i := 0; i < 3; i++ {
+			for j := i; j < 3; j++ {
+				if kernel[i][j] != nil {
+					kernel[i][j].Disable()
+				}
+			}
+		}
+		runtime.GC()
+		debug.FreeOSMemory()
 	}
+	return c
+}
+
+// NewDemagLazy is like NewDemag but loads each demag-kernel component on
+// demand via load(i,j). The loader may return a freshly allocated host slice,
+// which init releases as soon as it has been uploaded, so only one kernel
+// component is resident in host memory at a time (important for large 2D/3D
+// grids on unified-memory iGPUs).
+func NewDemagLazy(inputSize, PBC [3]int, realKernSize [3]int, load func(i, j int) *data.Slice) *DemagConvolution {
+	c := new(DemagConvolution)
+	c.inputSize = inputSize
+	c.realKernSize = realKernSize
+	c.init(load, true)
+	runtime.GC()
+	debug.FreeOSMemory()
 	return c
 }
 
@@ -107,7 +141,7 @@ func (c *DemagConvolution) bwFFT(i int, outp *data.Slice) {
 	copyUnPad(out, c.fftRBuf[i], c.inputSize, c.realKernSize)
 }
 
-func (c *DemagConvolution) init(realKern [3][3]*data.Slice) {
+func (c *DemagConvolution) init(load func(i, j int) *data.Slice, releaseHost bool) {
 	// init device buffers
 	// 2D re-uses fftBuf[X] as fftBuf[Z], 3D needs all 3 fftBufs.
 	nc := fftR2COutputSizeFloats(c.realKernSize)
@@ -145,33 +179,50 @@ func (c *DemagConvolution) init(realKern [3][3]*data.Slice) {
 	output := c.fftCBuf[0]
 	input := c.fftRBuf[0]
 	fftKern := data.NewSlice(1, physKSize)
-	kfull := data.NewSlice(1, output.Size()) // not yet exploiting symmetry
-	kfulls := kfull.Scalars()
 	kCSize := physKSize
 	kCSize[X] *= 2                     // size of kernel after removing Y,Z redundant parts, but still complex
 	kCmplx := data.NewSlice(1, kCSize) // not yet exploiting X symmetry
 	kc := kCmplx.Scalars()
+	outSize := output.Size()
 
 	for i := 0; i < 3; i++ {
 		for j := i; j < 3; j++ { // upper triangular part
-			if realKern[i][j] != nil { // ignore 0's
+			if c.is2D() && ((i == X && j == Z) || (i == Y && j == Z)) {
+				continue // element not needed in 2D
+			}
+			realKern := load(i, j)
+			if realKern != nil { // ignore 0's
 				// FW FFT
-				data.Copy(input, realKern[i][j])
+				data.Copy(input, realKern)
+				if releaseHost {
+					// realKern is a host-side cached kernel (up to 1 GiB per
+					// component at 8192^2). It has been uploaded; drop its CPU
+					// backing now so GC can reclaim it before the next component.
+					realKern.Disable()
+				}
 				c.fwPlan.ExecAsync(input, output)
-				data.Copy(kfull, output)
 
-				// extract non-redundant part (Y,Z symmetry)
+				// Copy only the non-redundant part (first kCSize[Y] rows of
+				// the first kCSize[Z] planes) straight from the GPU output
+				// into kCmplx. The old path downloaded the full output into a
+				// second host slice (kfull, +1 GiB at 8192^2) and copied the
+				// subset on the CPU.
+				rowFloats := kCSize[Y] * kCSize[X]
+				rowBytes := int64(rowFloats) * sizeofFloat32
+				planeFloats := outSize[X] * outSize[Y]
 				for iz := 0; iz < kCSize[Z]; iz++ {
-					for iy := 0; iy < kCSize[Y]; iy++ {
-						for ix := 0; ix < kCSize[X]; ix++ {
-							kc[iz][iy][ix] = kfulls[iz][iy][ix]
-						}
-					}
+					srcOff := iz * planeFloats * sizeofFloat32
+					src := unsafe.Pointer(uintptr(output.DevPtr(0)) + uintptr(srcOff))
+					dst := unsafe.Pointer(&kc[iz][0][0])
+					MemCpyDtoH(dst, src, rowBytes)
 				}
 
 				// extract real parts (X symmetry)
 				scaleRealParts(fftKern, kCmplx, 1/float32(c.fwPlan.InputLen()))
 				c.kern[i][j] = GPUCopy(fftKern)
+				if releaseHost {
+					runtime.GC() // reclaim the just-released cached kernel slice
+				}
 			}
 		}
 	}

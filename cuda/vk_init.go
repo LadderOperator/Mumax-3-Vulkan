@@ -55,15 +55,16 @@ func (c *vkCtx) SetCurrent() {}
 // memory and the driver's per-allocation ceiling.
 const defaultPoolBytes = 2 << 30
 
-// Init initializes the Vulkan backend. The gpu index is accepted for
-// signature compatibility with the CUDA backend; device selection is done by
-// the vulkan package (discrete > integrated, CPU rasterizer skipped).
+// Init initializes the Vulkan backend. A non-zero gpu index selects that
+// usable Vulkan device (0 keeps automatic selection: discrete > integrated,
+// CPU/virtual devices skipped). MUMAX3_VK_DEVICE (index or name substring)
+// overrides both for testing.
 func Init(gpu int) {
 	if vkDev != nil {
 		return // needed for tests
 	}
 	if gpu != 0 {
-		log.Printf("vulkan backend: gpu index %d ignored (single-device selection)", gpu)
+		vulkan.SetDeviceIndex(gpu)
 	}
 
 	runtime.LockOSThread()

@@ -110,6 +110,13 @@ func (s *Slice) Free() {
 // INTERNAL. Overwrite struct fields with zeros to avoid
 // accidental use after Free.
 func (s *Slice) Disable() {
+	// Clear the pointer slots before reslicing: a slice header like
+	// ptrs[:0] still keeps its backing array (and all pointer elements) alive
+	// for the GC, which would pin large host arrays such as the cached demag
+	// kernels (~1 GiB per component at 8192^2) forever.
+	for i := range s.ptrs {
+		s.ptrs[i] = nil
+	}
 	s.ptrs = s.ptrs[:0]
 	s.size = [3]int{0, 0, 0}
 	s.memType = 0

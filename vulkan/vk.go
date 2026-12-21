@@ -22,6 +22,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -85,6 +86,15 @@ const ringSize = 64
 // available on this device.
 func (d *Device) HasAtomicFloat() bool { return d.hasAtomicFloat }
 
+// deviceIndex is the explicitly selected Vulkan GPU index (-1 = auto:
+// discrete > integrated, skip CPU/virtual). Set by SetDeviceIndex from the
+// -gpu flag; MUMAX3_VK_DEVICE can also override it (index or name substring).
+var deviceIndex = -1
+
+// SetDeviceIndex selects a GPU by index among usable compute devices
+// (same order/count as DeviceCount). Pass -1 to restore automatic selection.
+func SetDeviceIndex(i int) { deviceIndex = i }
+
 // New initializes Vulkan and selects a GPU (discrete > integrated, skips CPU).
 func New() (*Device, error) {
 	d := &Device{}
@@ -103,7 +113,11 @@ func New() (*Device, error) {
 	phys := make([]C.VkPhysicalDevice, n)
 	C.vkEnumeratePhysicalDevices(d.inst, &n, &phys[0])
 
-	d.phys = pickGPU(phys)
+	sel, err := selectGPU(phys, deviceIndex)
+	if err != nil {
+		return nil, err
+	}
+	d.phys = sel
 	if d.phys == nil {
 		return nil, fmt.Errorf("no GPU physical device (only CPU rasterizer?)")
 	}
@@ -352,21 +366,98 @@ func (d *Device) supportedExtensions() map[string]bool {
 	return out
 }
 
-func pickGPU(phys []C.VkPhysicalDevice) C.VkPhysicalDevice {
+// usableGPU reports whether a physical device is a real GPU (not CPU or
+// virtual) with a compute-capable queue family. This mirrors DeviceCount.
+func usableGPU(p C.VkPhysicalDevice) bool {
+	var pr C.VkPhysicalDeviceProperties
+	C.vkGetPhysicalDeviceProperties(p, &pr)
+	if pr.deviceType == C.VK_PHYSICAL_DEVICE_TYPE_CPU ||
+		pr.deviceType == C.VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU {
+		return false
+	}
+	var nq C.uint32_t
+	C.vkGetPhysicalDeviceQueueFamilyProperties(p, &nq, nil)
+	if nq == 0 {
+		return false
+	}
+	qs := make([]C.VkQueueFamilyProperties, nq)
+	C.vkGetPhysicalDeviceQueueFamilyProperties(p, &nq, &qs[0])
+	for j := range qs {
+		if qs[j].queueFlags&C.VK_QUEUE_COMPUTE_BIT != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func gpuName(p C.VkPhysicalDevice) string {
+	var pr C.VkPhysicalDeviceProperties
+	C.vkGetPhysicalDeviceProperties(p, &pr)
+	return C.GoString(&pr.deviceName[0])
+}
+
+func gpuList(phys []C.VkPhysicalDevice) []C.VkPhysicalDevice {
+	var out []C.VkPhysicalDevice
+	for _, p := range phys {
+		if usableGPU(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func gpuNames(gpus []C.VkPhysicalDevice) string {
+	parts := make([]string, len(gpus))
+	for i, p := range gpus {
+		parts[i] = fmt.Sprintf("[%d] %s", i, gpuName(p))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// selectGPU applies (in order): MUMAX3_VK_DEVICE, an explicit index, then the
+// automatic discrete-preferred choice. MUMAX3_VK_DEVICE may be a 0-based index
+// in the usable-GPU list or a case-insensitive device-name substring.
+func selectGPU(phys []C.VkPhysicalDevice, idx int) (C.VkPhysicalDevice, error) {
+	gpus := gpuList(phys)
+	if len(gpus) == 0 {
+		return nil, fmt.Errorf("no GPU physical device (only CPU rasterizer?)")
+	}
+	if v := strings.TrimSpace(os.Getenv("MUMAX3_VK_DEVICE")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			idx = n
+		} else {
+			for _, p := range gpus {
+				if strings.Contains(strings.ToLower(gpuName(p)), strings.ToLower(v)) {
+					return p, nil
+				}
+			}
+			return nil, fmt.Errorf("MUMAX3_VK_DEVICE=%q matches no usable Vulkan GPU (%s)", v, gpuNames(gpus))
+		}
+	}
+	if idx >= 0 {
+		if idx >= len(gpus) {
+			return nil, fmt.Errorf("GPU index %d out of range; found %d usable Vulkan GPU(s): %s", idx, len(gpus), gpuNames(gpus))
+		}
+		return gpus[idx], nil
+	}
+	// Automatic: prefer discrete, then integrated.
 	var integrated C.VkPhysicalDevice
 	gotIntegrated := false
-	for _, p := range phys {
+	for _, p := range gpus {
 		var pr C.VkPhysicalDeviceProperties
 		C.vkGetPhysicalDeviceProperties(p, &pr)
 		if pr.deviceType == C.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU {
-			return p
+			return p, nil
 		}
 		if pr.deviceType == C.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && !gotIntegrated {
 			integrated = p
 			gotIntegrated = true
 		}
 	}
-	return integrated
+	if gotIntegrated {
+		return integrated, nil
+	}
+	return gpus[0], nil
 }
 
 // findMemType returns a memory type index compatible with reqBits whose

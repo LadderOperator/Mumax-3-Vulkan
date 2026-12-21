@@ -516,24 +516,43 @@ func (m *MemPool) Copy(dst, src unsafe.Pointer, bytes int64) error {
 	return m.dev.CopyBufferAsync(dbuf, sbuf, uint64(bytes))
 }
 
-// Memset fills a block with a repeating byte pattern.
+// Fill writes a repeating 32-bit pattern into n bytes starting at tok using
+// vkCmdFillBuffer on the GPU queue. No host-side temporary buffer is created
+// (the old implementation allocated one as large as the target, which doubled
+// peak RAM on unified-memory iGPUs). n must be a multiple of 4.
+func (m *MemPool) Fill(tok unsafe.Pointer, bits uint32, n int64) error {
+	if n <= 0 {
+		return nil
+	}
+	if n%4 != 0 {
+		return errors.New("MemPool.Fill: size is not a multiple of 4")
+	}
+	e, rel, err := m.resolve(tok, uint64(n))
+	if err != nil {
+		return err
+	}
+	return m.dev.FillBufferAsync(e.buf, rel, uint64(n), bits)
+}
+
+// Memset fills a block with a repeating byte pattern, without materialising a
+// full-size host buffer.
 func (m *MemPool) Memset(tok unsafe.Pointer, v byte, n int64) error {
 	if n <= 0 {
 		return nil
 	}
-	pattern := make([]byte, stageChunk)
-	for i := range pattern {
-		pattern[i] = v
+	word := uint32(v) * 0x01010101
+	if n%4 == 0 {
+		return m.Fill(tok, word, n)
 	}
-	data := make([]byte, n)
-	for off := 0; off < int(n); off += len(pattern) {
-		ch := pattern
-		if rem := int(n) - off; rem < len(ch) {
-			ch = ch[:rem]
+	// Fill the 4-byte-aligned prefix on the GPU, then copy the <4-byte tail.
+	aligned := n - n%4
+	if aligned > 0 {
+		if err := m.Fill(tok, word, aligned); err != nil {
+			return err
 		}
-		copy(data[off:], ch)
 	}
-	return m.HtoD(tok, data)
+	tail := [3]byte{v, v, v}
+	return m.HtoD(unsafe.Pointer(uintptr(tok)+uintptr(aligned)), tail[:n-aligned])
 }
 
 // copyTo moves host bytes into a device-local block via staging.

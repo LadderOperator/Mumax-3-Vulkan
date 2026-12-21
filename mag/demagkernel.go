@@ -94,6 +94,33 @@ func DemagKernel(inputSize, pbc [3]int, cellsize [3]float64, accuracy float64, c
 	return kernel
 }
 
+// CachedDemagKernelInfo checks whether the full demag kernel is present in
+// the kernel cache. On success it returns the per-component OVF paths (upper
+// triangular entries only, mirroring DemagKernel) and the common kernel size,
+// allowing callers to load one component at a time and release it after use
+// instead of holding all components in host memory simultaneously.
+func CachedDemagKernelInfo(inputSize, pbc [3]int, cellsize [3]float64, accuracy float64, cacheDir string) (files [3][3]string, size [3]int, ok bool) {
+	sanityCheck(cellsize)
+	if cacheDir == "" {
+		return files, size, false
+	}
+	basename := fmt.Sprint(cacheDir, "/", "mumax3kernel_", inputSize, "_", pbc, "_", cellsize, "_", accuracy, "_")
+	for i := 0; i < 3; i++ {
+		for j := i; j < 3; j++ {
+			if inputSize[Z] == 1 && ((i == X && j == Z) || (i == Y && j == Z)) {
+				continue // element not needed in 2D
+			}
+			fname := fmt.Sprint(basename, i, j, ".ovf")
+			if _, err := os.Stat(fname); err != nil {
+				return files, size, false
+			}
+			files[i][j] = fname
+		}
+	}
+	util.Log("//Using cached kernel:", basename)
+	return files, padSize(inputSize, pbc), true
+}
+
 func LoadKernel(fname string) (kernel *data.Slice, err error) {
 	kernel, _, err = oommf.ReadFile(fname)
 	return

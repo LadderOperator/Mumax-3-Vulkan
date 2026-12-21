@@ -483,6 +483,55 @@ func (d *Device) CopyBufferAsync(dst, src *Buffer, n uint64) error {
 	return nil
 }
 
+// FillBufferAsync fills `size` bytes of dst starting at byte `offset` with a
+// repeating 32-bit word, using vkCmdFillBuffer on the dispatch ring. `size`
+// must be a positive multiple of 4. Like CopyBufferAsync it is queue-ordered
+// with all other work and needs no host buffer.
+func (d *Device) FillBufferAsync(dst *Buffer, offset, size uint64, value uint32) error {
+	if size == 0 {
+		return nil
+	}
+	if size%4 != 0 {
+		return fmt.Errorf("FillBufferAsync: size %d is not a multiple of 4", size)
+	}
+	timer.Start("vkFill")
+	defer timer.Stop("vkFill")
+	d.ringMu.Lock()
+	defer d.ringMu.Unlock()
+
+	slot := d.ringIdx
+	if d.ringPend[slot] {
+		if err := d.ringWaitSlot(slot); err != nil {
+			return err
+		}
+	}
+	d.ringIdx = (slot + 1) % d.ringN
+
+	cmd := d.ringCmds[slot]
+	if r := C.vkResetCommandBuffer(cmd, 0); r != C.VK_SUCCESS {
+		return fmt.Errorf("vkResetCommandBuffer: %d", int32(r))
+	}
+	var bgi C.VkCommandBufferBeginInfo
+	bgi.sType = C.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+	if r := C.vkBeginCommandBuffer(cmd, &bgi); r != C.VK_SUCCESS {
+		return fmt.Errorf("vkBeginCommandBuffer: %d", int32(r))
+	}
+
+	C.vkCmdFillBuffer(cmd, dst.handle, C.VkDeviceSize(offset+dst.descOff),
+		C.VkDeviceSize(size), C.uint32_t(value))
+
+	if r := C.vkEndCommandBuffer(cmd); r != C.VK_SUCCESS {
+		return fmt.Errorf("vkEndCommandBuffer: %d", int32(r))
+	}
+	si := (*C.VkSubmitInfo)(unsafe.Add(d.submitInfo,
+		uintptr(slot)*unsafe.Sizeof(C.VkSubmitInfo{})))
+	if r := C.vkQueueSubmit(d.queue, 1, si, d.ringFence[slot]); r != C.VK_SUCCESS {
+		return fmt.Errorf("vkQueueSubmit: %d", int32(r))
+	}
+	d.ringPend[slot] = true
+	return nil
+}
+
 // DispatchGrid dispatches covering N elements with the shader's local size.
 func (d *Device) DispatchGrid(prog *Program, bnd *Bindings, push []byte, localSize, N uint32) error {
 	g := (N + localSize - 1) / localSize

@@ -306,6 +306,7 @@ page is served on `-http` (each job gets the next port).
 | `MUMAX3_VK_TIMERS=1` | Print per-subsystem timing on exit (or set the `-sync` flag). |
 | `MUMAX3_VK_MEMLOG=1` | Print memory accounting to stderr: pool usage, free-cache size, allocations ≥ 1 MiB, and the memory type/heap chosen for each buffer. Useful for tracing VRAM retention across mesh resizes and demag allocation. Any non-empty value except a false-y boolean enables it. |
 | `MUMAX3_VK_SYNC_TRACE=N` | Print a Go stack trace for the first `N` `Sync()` calls to stderr (debugging where the host waits on the GPU). |
+| `MUMAX3_VK_DEVICE=N\|name` | Select a Vulkan GPU by 0-based usable-device index or case-insensitive device-name substring (e.g. `1` or `Intel`). Unset = `-gpu N` if non-zero, else automatic discrete > integrated. |
 | `CUDA_AVAILABLE_DEVICES` | Device selection filter (upstream flag comment; used for advanced GPU selection with `-gpu`). |
 
 Sample debug run with full visibility:

@@ -5,7 +5,6 @@ package engine
 import (
 	"github.com/mumax/3/cuda"
 	"github.com/mumax/3/data"
-	"github.com/mumax/3/mag"
 )
 
 // Demag variables
@@ -103,8 +102,7 @@ func demagConv() *cuda.DemagConvolution {
 		SetBusy(true)
 		defer SetBusy(false)
 		cuda.LogMemState("demag init: before")
-		kernel := mag.DemagKernel(Mesh().Size(), Mesh().PBC(), Mesh().CellSize(), DemagAccuracy, *Flag_cachedir)
-		conv_ = cuda.NewDemag(Mesh().Size(), Mesh().PBC(), kernel, *Flag_selftest)
+		conv_ = newDemagConv()
 		cuda.LogMemState("demag init: after")
 	}
 	return conv_
