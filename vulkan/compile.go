@@ -1,8 +1,8 @@
 package vulkan
 
 /*
-#cgo CFLAGS: -I/home/escience/local/usr/include -I/home/escience/src/llama.cpp-master/build-vk/vk-shaderc/include
-#cgo LDFLAGS: -L/home/escience/local/lib -L/home/escience/src/llama.cpp-master/build-vk/vk-shaderc/lib/Release -lshaderc_combined -lstdc++ -lpthread -ldl -lm
+// The shaderc header/include path is environment-driven (CGO_CFLAGS); the
+// platform-specific library names live in cgo_windows.go / cgo_unix.go.
 #include <stdlib.h>
 #include <shaderc/shaderc.h>
 // cgo cannot see C enum constants directly, so alias the one we need via #define.

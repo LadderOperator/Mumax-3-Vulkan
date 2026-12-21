@@ -2,8 +2,12 @@
 
 // Vulkan backend: reductions (Sum, Dot, MaxAbs, ...).
 // Vulkan counterpart of reduce.go (which carries //go:build !vulkan because
-// it uses cu and cgo). The k_reduce* kernels are wired in M2c; until then the
-// glue panics, but this file compiles so the rest of the package builds.
+// it uses cu and cgo).
+//
+// Sum/Dot use a two-stage reduction: the kernel writes one partial per
+// workgroup slot and the host adds them up. The max-style kernels still
+// combine block partials on the GPU with an integer atomic max over the
+// float bit pattern (CUDA's atomicFmaxabs trick), which needs no extension.
 
 package cuda
 
@@ -15,24 +19,30 @@ import (
 	"github.com/mumax/3/util"
 )
 
-// Sum of all elements.
+// Sum of all elements (two-stage: per-workgroup partials, summed on the host).
 func Sum(in *data.Slice) float32 {
 	util.Argument(in.NComp() == 1)
-	out := reduceBuf(0)
+	out := reducePartials()
 	k_reducesum_async(in.DevPtr(0), out, 0, in.Len(), reducecfg)
-	return copyback(out)
+	s := sumPartials(out)
+	reduceBuffers <- out
+	return s
 }
 
-// Dot product.
+// Dot product (two-stage: per-workgroup partials, summed on the host).
 func Dot(a, b *data.Slice) float32 {
 	nComp := a.NComp()
 	util.Argument(nComp == b.NComp())
-	out := reduceBuf(0)
-	// not async over components
+	out := reducePartials()
+	var total float32
+	// not async over components; each call overwrites the partial slots, so
+	// drain them into the host accumulator before launching the next one
 	for c := 0; c < nComp; c++ {
-		k_reducedot_async(a.DevPtr(c), b.DevPtr(c), out, 0, a.Len(), reducecfg) // all components add to out
+		k_reducedot_async(a.DevPtr(c), b.DevPtr(c), out, 0, a.Len(), reducecfg)
+		total += sumPartials(out)
 	}
-	return copyback(out)
+	reduceBuffers <- out
+	return total
 }
 
 // Maximum of absolute values of all elements.
@@ -65,21 +75,54 @@ func MaxVecDiff(x, y *data.Slice) float64 {
 	return math.Sqrt(float64(copyback(out)))
 }
 
-var reduceBuffers chan unsafe.Pointer // pool of 1-float GPU buffers for reduce
+var reduceBuffers chan unsafe.Pointer // pool of reduce GPU buffers
 
-// return a 1-float GPU reduction buffer from a pool,
-// initialized to initVal
+// reduceBufSize: one float per workgroup slot (the reduce kernels dispatch
+// reducecfg.Grid.X groups, each writing its partial to dst[gl_WorkgroupID.x]).
+// The max-style kernels only use slot 0 as their atomic-max accumulator, so
+// the same oversized buffer serves both.
+func reduceBufSize() int64 { return int64(reducecfg.Grid.X) * sizeofFloat32 }
+
+// return a reduce GPU buffer from a pool, slot 0 initialized to initVal
+// (used by the max-style kernels, which atomic-max into slot 0).
 func reduceBuf(initVal float32) unsafe.Pointer {
 	if reduceBuffers == nil {
 		initReduceBuf()
 	}
 	buf := <-reduceBuffers
 	bits := math.Float32bits(initVal)
-	pattern := []byte{byte(bits), byte(bits >> 8), byte(bits >> 16), byte(bits >> 24)}
+	pattern := make([]byte, reduceBufSize())
+	pattern[0], pattern[1], pattern[2], pattern[3] = byte(bits), byte(bits>>8), byte(bits>>16), byte(bits>>24)
 	if err := vkPool.HtoD(buf, pattern); err != nil {
 		panic(err)
 	}
 	return buf
+}
+
+// reducePartials returns a zeroed reduce buffer for the two-stage kernels
+// (reducedot/reducesum), which write one partial sum per workgroup slot.
+func reducePartials() unsafe.Pointer {
+	if reduceBuffers == nil {
+		initReduceBuf()
+	}
+	buf := <-reduceBuffers
+	if err := vkPool.HtoD(buf, make([]byte, reduceBufSize())); err != nil {
+		panic(err)
+	}
+	return buf
+}
+
+// sumPartials copies back the per-workgroup partial sums written by
+// reducedot/reducesum and adds them up on the host. The caller recycles buf.
+func sumPartials(buf unsafe.Pointer) float32 {
+	n := int(reducecfg.Grid.X)
+	partials := make([]float32, n)
+	MemCpyDtoH(unsafe.Pointer(&partials[0]), buf, int64(n)*sizeofFloat32)
+	var s float32
+	for _, p := range partials {
+		s += p
+	}
+	return s
 }
 
 // copy back single float result from GPU and recycle buffer
@@ -90,12 +133,13 @@ func copyback(buf unsafe.Pointer) float32 {
 	return result
 }
 
-// initialize pool of 1-float GPU reduction buffers
+// initialize pool of reduce GPU buffers
 func initReduceBuf() {
 	const N = 128
 	reduceBuffers = make(chan unsafe.Pointer, N)
+	size := reduceBufSize()
 	for i := 0; i < N; i++ {
-		reduceBuffers <- MemAlloc(sizeofFloat32)
+		reduceBuffers <- MemAlloc(size)
 	}
 }
 

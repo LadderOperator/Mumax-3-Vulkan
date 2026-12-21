@@ -8,8 +8,10 @@
 package vulkan
 
 /*
-#cgo CFLAGS: -I/home/escience/local/usr/include
-#cgo LDFLAGS: -L/home/escience/local/lib -lvulkan
+// The Vulkan loader header/include path is environment-driven (CGO_CFLAGS,
+// set by build.proj on Windows and vkfft-shim/build.sh on Linux); the
+// platform-specific library names live in cgo_windows.go / cgo_unix.go.
+// Nothing machine-specific is hardcoded here.
 #include <vulkan/vulkan.h>
 #include <string.h>
 #include <stdlib.h>
@@ -42,6 +44,11 @@ type Device struct {
 	pool     C.VkCommandPool
 	memProps C.VkPhysicalDeviceMemoryProperties
 	name     string
+
+	apiVersion uint32 // VK_MAKE_VERSION of the driver's Vulkan API level
+	deviceType uint32 // C.VkPhysicalDeviceType: discrete/integrated/virtual/CPU
+
+	maxAllocSize uint64 // VkPhysicalDeviceLimits::maxMemoryAllocationSize
 
 	// hasAtomicFloat reports whether VK_EXT_shader_atomic_float was enabled,
 	// which reducesum/reducedot need for float atomicAdd.
@@ -103,6 +110,26 @@ func New() (*Device, error) {
 	var props C.VkPhysicalDeviceProperties
 	C.vkGetPhysicalDeviceProperties(d.phys, &props)
 	d.name = C.GoString(&props.deviceName[0])
+	d.apiVersion = uint32(props.apiVersion)
+	d.deviceType = uint32(props.deviceType)
+
+	// maxMemoryAllocationSize lives in VkPhysicalDeviceMaintenance3Properties
+	// (reached through the pNext chain of vkGetPhysicalDeviceProperties2), not
+	// in VkPhysicalDeviceLimits. It caps one vkAllocateMemory — the arena is a
+	// single allocation, so this is the effective memory-pool ceiling.
+	// Both structs live in C memory: a Go pointer anywhere in the pNext chain
+	// would trip cgo's pointer-passing checks.
+	m3 := (*C.VkPhysicalDeviceMaintenance3Properties)(
+		C.calloc(1, C.size_t(unsafe.Sizeof(C.VkPhysicalDeviceMaintenance3Properties{}))))
+	defer C.free(unsafe.Pointer(m3))
+	props2 := (*C.VkPhysicalDeviceProperties2)(
+		C.calloc(1, C.size_t(unsafe.Sizeof(C.VkPhysicalDeviceProperties2{}))))
+	defer C.free(unsafe.Pointer(props2))
+	m3.sType = C.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES
+	props2.sType = C.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2
+	props2.pNext = unsafe.Pointer(m3)
+	C.vkGetPhysicalDeviceProperties2(d.phys, props2)
+	d.maxAllocSize = uint64(m3.maxMemoryAllocationSize)
 
 	// queue family supporting COMPUTE
 	var nq C.uint32_t
@@ -266,6 +293,36 @@ func (d *Device) initRing(n int) error {
 // Name returns the selected GPU's name.
 func (d *Device) Name() string { return d.name }
 
+// APIVersion returns the device's Vulkan API level as "major.minor.patch"
+// (e.g. "1.4.303"), as reported by the driver.
+func (d *Device) APIVersion() string {
+	return fmt.Sprintf("%d.%d.%d",
+		(d.apiVersion>>22)&0x7F, (d.apiVersion>>12)&0x3FF, d.apiVersion&0xFFF)
+}
+
+// MaxMemoryAllocationSize returns VkPhysicalDeviceLimits::maxMemoryAllocationSize:
+// the largest size a single vkAllocateMemory may request. The arena is one
+// allocation, so this is the effective ceiling on the memory pool; asking for
+// more is refused outright by the driver (e.g. Intel iGPU reports 0xffff0000).
+func (d *Device) MaxMemoryAllocationSize() uint64 { return d.maxAllocSize }
+
+// DeviceType names the class of the physical device: a discrete GPU, an
+// integrated GPU (APU/iGPU), a virtual GPU, or a CPU fallback.
+func (d *Device) DeviceType() string {
+	switch d.deviceType {
+	case uint32(C.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU):
+		return "discrete GPU"
+	case uint32(C.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU):
+		return "integrated GPU (APU/iGPU)"
+	case uint32(C.VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU):
+		return "virtual GPU"
+	case uint32(C.VK_PHYSICAL_DEVICE_TYPE_CPU):
+		return "CPU (software rasterizer)"
+	default:
+		return "other GPU"
+	}
+}
+
 // TotalMem returns the total size of the device-local memory heaps, in bytes.
 // On unified-memory devices this counts the shared RAM attributed to the GPU.
 func (d *Device) TotalMem() uint64 {
@@ -313,20 +370,61 @@ func pickGPU(phys []C.VkPhysicalDevice) C.VkPhysicalDevice {
 }
 
 // findMemType returns a memory type index compatible with reqBits whose
-// propertyFlags include all of `want`. Falls back to the first compatible type.
-func (d *Device) findMemType(reqBits uint32, want C.VkMemoryPropertyFlags) C.uint {
+// propertyFlags include all of `want`, preferring types whose backing heap can
+// actually hold allocSize bytes. A type whose heap is smaller than the
+// allocation can never satisfy it — the driver returns
+// VK_ERROR_OUT_OF_DEVICE_MEMORY regardless of how much free space it reports —
+// so such types are skipped. This rescues discrete GPUs whose only
+// host-visible device-local type sits on a tiny ReBAR BAR (e.g. a 214 MiB
+// window on an RTX 2060): a large buffer that cannot fit the BAR falls back to
+// the full device-local heap instead of failing.
+func (d *Device) findMemType(reqBits uint32, want C.VkMemoryPropertyFlags, allocSize uint64) C.uint {
+	// Pass 1: exact property match, compatible, heap big enough.
 	for i := range d.memProps.memoryTypes {
 		f := d.memProps.memoryTypes[i].propertyFlags
-		if f&want == want && reqBits&(1<<uint(i)) != 0 {
+		if f&want == want && reqBits&(1<<uint(i)) != 0 && d.heapFits(i, allocSize) {
 			return C.uint(i)
 		}
 	}
+	// Pass 2: relax to plain DEVICE_LOCAL. GPU-resident buffers (FFT working
+	// buffers, shader storage) never need to be host-mappable, so when the only
+	// host-visible device-local type is on a too-small BAR heap, drop that
+	// requirement and use the full device-local heap.
+	deviceLocal := C.VkMemoryPropertyFlags(C.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+	for i := range d.memProps.memoryTypes {
+		f := d.memProps.memoryTypes[i].propertyFlags
+		if f&deviceLocal == deviceLocal && reqBits&(1<<uint(i)) != 0 && d.heapFits(i, allocSize) {
+			return C.uint(i)
+		}
+	}
+	// Pass 3: any compatible type with a sufficient heap.
+	for i := range d.memProps.memoryTypes {
+		if reqBits&(1<<uint(i)) != 0 && d.heapFits(i, allocSize) {
+			return C.uint(i)
+		}
+	}
+	// Pass 4: last resort — first compatible type; the driver reports a clear
+	// error if the allocation truly cannot proceed.
 	for i := range d.memProps.memoryTypes {
 		if reqBits&(1<<uint(i)) != 0 {
 			return C.uint(i)
 		}
 	}
 	return 0
+}
+
+// heapFits reports whether the heap backing memory type typeIdx has at least
+// allocSize bytes of total capacity. Heaps smaller than the allocation can
+// never hold it, so they are excluded from type selection.
+func (d *Device) heapFits(typeIdx int, allocSize uint64) bool {
+	if typeIdx < 0 || typeIdx >= int(d.memProps.memoryTypeCount) {
+		return false
+	}
+	heapIdx := int(d.memProps.memoryTypes[typeIdx].heapIndex)
+	if heapIdx < 0 || heapIdx >= int(d.memProps.memoryHeapCount) {
+		return false
+	}
+	return uint64(d.memProps.memoryHeaps[heapIdx].size) >= allocSize
 }
 
 // Buffer is a GPU-resident allocation.
@@ -373,7 +471,12 @@ func (d *Device) Alloc(size uint64) (*Buffer, error) {
 	want := C.VkMemoryPropertyFlags(C.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
 		C.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
 		C.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
-	idx := d.findMemType(uint32(req.memoryTypeBits), want)
+	idx := d.findMemType(uint32(req.memoryTypeBits), want, uint64(req.size))
+	if MemLogEnabled() {
+		mt := int(idx)
+		heapIdx := int(d.memProps.memoryTypes[mt].heapIndex)
+		LogMem("Device.Alloc %s -> memType=%d heap=%d (heap %s)", humanBytes(size), mt, heapIdx, humanBytes(uint64(d.memProps.memoryHeaps[heapIdx].size)))
+	}
 
 	var mi C.VkMemoryAllocateInfo
 	mi.sType = C.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO

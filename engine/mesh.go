@@ -76,6 +76,7 @@ func SetMesh(Nx, Ny, Nz int, cellSizeX, cellSizeY, cellSizeZ float64, pbcx, pbcy
 	} else {
 		// here be dragons
 		LogOut("resizing...")
+		cuda.LogMemState("resize begin")
 
 		// free everything to trigger kernel recalculation, etc
 		conv_.Free()
@@ -101,6 +102,13 @@ func SetMesh(Nx, Ny, Nz int, cellSizeX, cellSizeY, cellSizeZ float64, pbcx, pbcy
 			B_therm.noise.Free()
 			B_therm.noise = nil
 		}
+
+		// Buffers cached during the frees above were sized for the old grid
+		// and will never be reused at the new size; drop them now so they
+		// don't inflate peak VRAM when the next grid's demag workspace is
+		// allocated.
+		cuda.DrainMemFreeCache()
+		cuda.LogMemState("resize end")
 	}
 	lazy_gridsize = []int{Nx, Ny, Nz}
 	lazy_cellsize = []float64{cellSizeX, cellSizeY, cellSizeZ}

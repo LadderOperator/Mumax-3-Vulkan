@@ -3,7 +3,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"flag"
 	"fmt"
 	"log"
@@ -27,6 +26,12 @@ var (
 	flag_vet      = flag.Bool("vet", false, "Check input files for errors, but don't run them")
 	// more flags in engine/gofiles.go
 	commitHash string
+	// vkfftShimID is a content hash of vkfftshim.lib, stamped in by build.proj
+	// via -X. Its job is to be part of the go build's ldflags so that rebuilding
+	// the C++ shim changes the Go build cache key and forces a relink: Go does
+	// not track libraries passed via -l, so without this a shim-only change
+	// would silently reuse the cached executable.
+	vkfftShimID string
 )
 
 func main() {
@@ -168,13 +173,19 @@ func goServeGUI() string {
 func printVersion() {
 	engine.LogOut(engine.UNAME)
 	engine.LogOut(fmt.Sprintf("commit hash: %s", commitHash))
+	if vkfftShimID != "" {
+		engine.LogOut(fmt.Sprintf("vkfft shim: %s", vkfftShimID))
+	}
 	engine.LogOut(getCPUInfo())
-	engine.LogOut(fmt.Sprintf("GPU info: %s, using cc=%d PTX", cuda.GPUInfo, cuda.UseCC))
+	engine.LogOut(fmt.Sprintf("GPU info: %s", cuda.GPUInfo))
 	osInfo := fmt.Sprintf("OS  info: %s, Hostname: %s", getOSInfo(), getHostname())
 	engine.LogOut(osInfo)
 	engine.LogOut(fmt.Sprintf("Timestamp: %s", time.Now().Format("2006-01-02 15:04:05")))
 	engine.LogOut("(c) Arne Vansteenkiste, Dynamat LAB, Ghent University, Belgium")
 	engine.LogOut("This is free software without any warranty. See license.txt")
+	for _, l := range portDisclaimer {
+		engine.LogOut(l)
+	}
 	engine.LogOut("********************************************************************//")
 	engine.LogOut("  If you use mumax in any work or publication,                      //")
 	engine.LogOut("  we kindly ask you to cite the references in references.bib        //")
@@ -240,37 +251,10 @@ func getCPUInfo() string {
 	}
 }
 
-func getWindowsCPUInfo() string {
-	// Get CPU model name
-	cmd := exec.Command("wmic", "cpu", "get", "Name")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
-		return fmt.Sprintf("CPU info: Unknown, Error: %s", err.Error())
-	}
-	output := strings.Split(out.String(), "\n")
-	cpuModel := "Unknown model"
-	if len(output) > 1 {
-		cpuModel = strings.TrimSpace(output[1])
-	}
-
-	// Get CPU number of cores
-	cpuCores := runtime.NumCPU()
-
-	// Get CPU speed
-	cmd = exec.Command("wmic", "cpu", "get", "MaxClockSpeed")
-	out.Reset()
-	cmd.Stdout = &out
-	cpuMHz := "Unknown clock frequency"
-	if err := cmd.Run(); err == nil {
-		output = strings.Split(out.String(), "\n")
-		if len(output) > 1 {
-			cpuMHz = strings.TrimSpace(output[1]) + " MHz"
-		}
-	}
-
-	return fmt.Sprintf("CPU info: %s, Cores: %d, %s", cpuModel, cpuCores, cpuMHz)
-}
+// getWindowsCPUInfo lives in cpuinfo_windows.go: it reads the CPU model and
+// nominal clock from the registry, because the old wmic-based implementation
+// broke on Windows 11 24H2+, which no longer ships wmic. A non-Windows stub
+// lives in cpuinfo_other.go.
 
 func getLinuxCPUInfo() string {
 	file, err := os.Open("/proc/cpuinfo")

@@ -19,10 +19,15 @@ import (
 	"github.com/mumax/3/vulkan"
 )
 
-// CUDA_VERSION is display-only: engine.go formats it as "CUDA-%d.%d" using
-// major = V/1000, minor = (V%1000)/10. We encode the Vulkan loader version
-// (1.4) in the same slot: 10040. Nothing functional depends on this value.
+// CUDA_VERSION is a compatibility stub for code that references cu.CUDA_VERSION
+// (the CUDA toolkit the kernels were originally written against). Nothing in
+// the Vulkan build depends on its value; the backend is labelled via
+// BackendVersion() instead, and the device's real Vulkan API level is
+// reported at runtime in the "GPU info" banner line (cuda.GPUInfo).
 const CUDA_VERSION = 10040
+
+// BackendVersion labels the compute backend in the startup banner (engine.UNAME).
+func BackendVersion() string { return "Vulkan" }
 
 // Size constants, mirroring cu/memory.go.
 const (

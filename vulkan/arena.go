@@ -99,6 +99,20 @@ const arenaAlign = 256
 
 func alignUp(v, a uint64) uint64 { return (v + a - 1) / a * a }
 
+// reserveAddrSpace reserves n bytes of virtual address space with no physical
+// backing (PROT_NONE on unix, MEM_RESERVE/PAGE_NOACCESS on Windows). The
+// staged MemPool uses it for synthetic device tokens: the addresses are stable
+// and arithmetic-friendly (a token offset by index still lands in the same
+// reservation) but must never be dereferenced by the host.
+func reserveAddrSpace(n uint64) unsafe.Pointer {
+	return C.vk_reserve_addr_space(C.size_t(n))
+}
+
+// releaseAddrSpace frees a reservation made by reserveAddrSpace.
+func releaseAddrSpace(p unsafe.Pointer, n uint64) {
+	C.vk_release_addr_space(p, C.size_t(n))
+}
+
 // NewArena maps a region of totalBytes and hands out dereferenceable pointers.
 func NewArena(d *Device, totalBytes uint64) (*Arena, error) {
 	return newArena(d, totalBytes, true)
@@ -141,7 +155,7 @@ func newArena(d *Device, totalBytes uint64, mapped bool) (*Arena, error) {
 	} else {
 		want = C.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
 	}
-	idx := d.findMemType(uint32(req.memoryTypeBits), want)
+	idx := d.findMemType(uint32(req.memoryTypeBits), want, uint64(req.size))
 
 	var mi C.VkMemoryAllocateInfo
 	mi.sType = C.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO
@@ -375,7 +389,13 @@ func (a *Arena) SubBuffer(tok unsafe.Pointer) (*Buffer, error) {
 	return nil, errors.New("Arena: no block contains that pointer")
 }
 
-// Free returns a block for reuse.
+// Free returns a block for reuse. If the block is the one most recently
+// carved (it sits exactly at the bump pointer), the pointer is handed back
+// and the block is not parked on the free list. Staged transfers alloc and
+// free one chunk at a time (copyBuffer waits for the GPU before returning),
+// so without this tail-reclaim a.allocd creeps up with every carve/free
+// cycle and a later full-size chunk request fails with "out of space" even
+// though the arena is effectively empty.
 func (a *Arena) Free(tok unsafe.Pointer) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -385,6 +405,10 @@ func (a *Arena) Free(tok unsafe.Pointer) {
 	}
 	delete(a.blocks, uintptr(tok))
 	a.freeToken(tok)
+	if blk.offset+blk.size == a.allocd {
+		a.allocd = blk.offset
+		return
+	}
 	a.free = append(a.free, freeBlock{offset: blk.offset, size: blk.size})
 }
 

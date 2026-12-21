@@ -48,44 +48,12 @@ type vkCtx struct{}
 // SetCurrent is a no-op: Vulkan work all goes through the single global queue.
 func (c *vkCtx) SetCurrent() {}
 
-// defaultPoolBytes is the fallback capacity when the device reports no
-// device-local heap at all (e.g. a software rasterizer). It is NOT a cap on
-// real devices: those size their pool from the reported heap (see
-// poolCandidates).
+// defaultPoolBytes is the fallback total reported when the device has no
+// device-local heap at all (e.g. a software rasterizer), so the engine can
+// still run small meshes. It is NOT a cap: with per-field allocations there is
+// no shared pool, and a real device's working set is bounded only by system
+// memory and the driver's per-allocation ceiling.
 const defaultPoolBytes = 2 << 30
-
-// poolCandidates returns decreasing pool sizes to try, largest first.
-//
-// There is deliberately NO artificial cap: the pool starts at the full
-// device-local heap and only shrinks if the driver refuses an oversized
-// reservation (which can happen on unified-memory devices when a single
-// multi-GB mapped allocation fails). How much memory a simulation needs is
-// the user's concern — estimated from the mesh scale, or pinned exactly with
-// MUMAX3_VK_POOL_MB. The code does not second-guess it; an out-of-memory
-// condition surfaces as a clean "MemPool: out of space" error from Alloc.
-func poolCandidates(total uint64) []uint64 {
-	size := total
-	if v := os.Getenv("MUMAX3_VK_POOL_MB"); v != "" {
-		if mb, err := strconv.ParseUint(v, 10, 64); err == nil && mb > 0 {
-			size = mb << 20
-		}
-	}
-	// Graceful degradation: shrink by 3/4 per step until the reservation is
-	// accepted, down to an 8 MiB floor. The first accepted size lands within
-	// 25% of the driver's real per-allocation ceiling (the step above it was
-	// refused), versus up to 50% undershoot with halving or 33% with 2/3.
-	// The extra steps are cheap — a refused vkAllocateMemory returns
-	// immediately — and only happen at init, and only when the full-size
-	// reservation was refused.
-	out := []uint64{size}
-	for s := size * 3 / 4; s >= 8<<20; s = s * 3 / 4 {
-		out = append(out, s)
-	}
-	if out[len(out)-1] > 8<<20 {
-		out = append(out, 8<<20)
-	}
-	return out
-}
 
 // Init initializes the Vulkan backend. The gpu index is accepted for
 // signature compatibility with the CUDA backend; device selection is done by
@@ -128,21 +96,16 @@ func Init(gpu int) {
 		forcePolicy = &fp
 	}
 
-	// Try decreasing pool sizes: a huge single mapped reservation can fail
-	// on unified-memory devices even when the heap is reported large.
-	var pool *vulkan.MemPool
-	for _, cand := range poolCandidates(total) {
-		pool, err = vulkan.NewMemPool(d, cand, forcePolicy)
-		if err != nil && os.Getenv("MUMAX3_VK_POOL_DEBUG") != "" {
-			log.Printf("vulkan: pool candidate %dMB refused: %v", cand>>20, err)
-		}
-		if err == nil {
-			if cand < total {
-				log.Printf("vulkan: memory pool reduced to %dMB (%dMB device-local; a larger reservation was refused)", cand>>20, total>>20)
-			}
-			break
+	// Per-field allocations: every Alloc is its own VkDeviceMemory, so there
+	// is no shared pool to size or negotiate. MUMAX3_VK_POOL_MB (optional)
+	// sets a soft budget on the summed allocations; unset means unlimited.
+	poolBytes := uint64(0)
+	if v := os.Getenv("MUMAX3_VK_POOL_MB"); v != "" {
+		if mb, e := strconv.ParseUint(v, 10, 64); e == nil && mb > 0 {
+			poolBytes = mb << 20
 		}
 	}
+	pool, err := vulkan.NewMemPool(d, poolBytes, forcePolicy)
 	if err != nil {
 		log.Fatal("vulkan mempool: ", err)
 	}
@@ -157,8 +120,8 @@ func Init(gpu int) {
 	DevName = d.Name()
 	TotalMem = int64(total)
 	DriverVersion = 1
-	GPUInfo = fmt.Sprintf("%s(%dMB), Vulkan backend, mem: %s",
-		DevName, pool.Total()/(1024*1024), pool.Policy())
+	GPUInfo = fmt.Sprintf("%s(%dMB), %s, Vulkan backend, mem: %s, Vulkan API %s",
+		DevName, d.TotalMem()/(1024*1024), d.DeviceType(), pool.Policy(), d.APIVersion())
 
 	// Hand the five memory functions to mumax3's data package, exactly like
 	// the CUDA backend does in newSlice.

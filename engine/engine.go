@@ -23,9 +23,9 @@ import (
 
 const VERSION = "mumax 3.12"
 
-var UNAME = fmt.Sprintf("%s [%s_%s %s(%s) CUDA-%d.%d]",
+var UNAME = fmt.Sprintf("%s [%s_%s %s(%s) %s]",
 	VERSION, runtime.GOOS, runtime.GOARCH, runtime.Version(), runtime.Compiler,
-	cu.CUDA_VERSION/1000, (cu.CUDA_VERSION%1000)/10)
+	cu.BackendVersion())
 
 var StartTime = time.Now()
 

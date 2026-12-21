@@ -9,7 +9,9 @@
 #include "vkfft_shim.h"
 
 #include <vulkan/vulkan.h>
+#include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <string>
 
 struct VkfftShimPlan {
@@ -99,11 +101,46 @@ extern "C" int vkfft_shim_create(void* instance, void* physicalDevice, void* dev
     // The compiler is initialised once by vkfft_shim_init().
     config.isCompilerInitialized = 1;
 
+    // VkFFT's Four Step algorithm allocates a tempBuffer to unshuffle/reorder
+    // its output, via raw vkAllocateMemory inside VkFFT — invisible to and
+    // un-releasable by mumax's MemPool (~2 GiB per plan at 8192^2; the bulk of
+    // the VRAM that never shows up in the pool accounting). Disabling the
+    // reorder (disableReorderFourStep=1) would skip that buffer, and inside
+    // VkFFT's own performConvolution a convolution is order-transparent — but
+    // NOT for mumax, which drives the forward FFT, kernel multiply and inverse
+    // FFT manually. mumax's symmetric demag kernel multiply (kernMulRSymm) and
+    // the kernel-spectrum indexing assume natural Fourier order; with the
+    // reorder off the spectrum is permuted and the result is corrupted
+    // (verified on a 2048^2 thin film: kxy, exactly 0 by symmetry, comes out
+    // -4.3e-5 instead of <1e-9, and kxx shifts as well). So the reorder stays
+    // ON. MUMAX3_VKFFT_NOREORDER=1 disables it for diagnosis only.
+    {
+        const char* noreord = getenv("MUMAX3_VKFFT_NOREORDER");
+        config.disableReorderFourStep = (noreord && noreord[0] == '1') ? 1 : 0;
+    }
+
     VkFFTResult res = initializeVkFFT(&p->app, config);
     if (res != VKFFT_SUCCESS) {
         p->err = getVkFFTErrorString(res);
         delete p;
         return (int)res;
+    }
+
+    // Diagnostics (gated by MUMAX3_VK_MEMLOG): report whether VkFFT allocated
+    // its own tempBuffer — the Four Step reorder scratch, allocated via raw
+    // vkAllocateMemory inside VkFFT, invisible to and un-releasable by mumax's
+    // MemPool. This is the VRAM that never shows up in the pool accounting.
+    if (getenv("MUMAX3_VK_MEMLOG")) {
+        unsigned long long tbs = 0;
+        if (p->app.configuration.allocateTempBuffer && p->app.configuration.tempBufferSize) {
+            tbs = (unsigned long long)p->app.configuration.tempBufferSize[0];
+        }
+        fprintf(stderr,
+                "[memlog] vkfft plan dim=%d R2C=%d reorderFourStep=%u "
+                "allocateTempBuffer=%u tempBufferBytes=%llu\n",
+                dim, (int)config.performR2C,
+                (unsigned)p->app.configuration.reorderFourStep,
+                (unsigned)p->app.configuration.allocateTempBuffer, tbs);
     }
 
     if (actualBytes) *actualBytes = p->bufferSize; // VkFFT may have rounded up
@@ -173,7 +210,28 @@ extern "C" int vkfft_shim_run(VkfftShimPlan* plan, void* buffer, int inverse) {
     return VKFFT_SUCCESS;
 }
 
-extern "C" void vkfft_shim_destroy(VkfftShimPlan* plan) { delete plan; }
+extern "C" void vkfft_shim_destroy(VkfftShimPlan* plan) {
+    if (plan == NULL) return;
+    // VkFFT allocates internal resources with its own raw vkAllocateMemory —
+    // most importantly the Four Step reorder tempBuffer (~2 GiB per plan at
+    // 8192^2). deleteVkFFT is the only thing that frees them; without this
+    // call every plan close leaked that memory, and it accumulated across
+    // resizes. isCompilerInitialized must be cleared first: glslang is owned
+    // process-wide by vkfft_shim_init/shutdown, and deleteVkFFT would
+    // otherwise finalize it, breaking every plan created afterwards.
+    if (getenv("MUMAX3_VK_MEMLOG")) {
+        unsigned long long tbs = 0;
+        if (plan->app.configuration.allocateTempBuffer && plan->app.configuration.tempBufferSize) {
+            tbs = (unsigned long long)plan->app.configuration.tempBufferSize[0];
+        }
+        fprintf(stderr,
+                "[memlog] vkfft plan destroy: releasing tempBuffer (%llu bytes) + VkFFT internals\n",
+                tbs);
+    }
+    plan->app.configuration.isCompilerInitialized = 0;
+    deleteVkFFT(&plan->app);
+    delete plan;
+}
 
 extern "C" const char* vkfft_shim_last_error(VkfftShimPlan* plan) {
     static const char* none = "";

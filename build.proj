@@ -1,0 +1,178 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+
+  <!-- =====================================================================
+       build.proj — top-level MSBuild orchestration for the mumax3 Vulkan
+       backend on Windows (MSVC toolchain only), with vcpkg in manifest mode
+       as the dependency manager.
+
+       Follows the vcpkg + MSBuild workflow from
+       https://learn.microsoft.com/vcpkg/get_started/get-started-msbuild:
+       one-time machine setup (already done on a prepared machine):
+         1. git clone https://github.com/microsoft/vcpkg.git C:\vcpkg
+         2. cd C:\vcpkg && bootstrap-vcpkg.bat
+         3. vcpkg.exe integrate install      (user-wide MSBuild integration)
+         4. setx VCPKG_ROOT C:\vcpkg         (and add C:\vcpkg to PATH)
+       Per-repo setup (checked in):
+         * vcpkg.json / vcpkg-configuration.json at the repo root declare the
+           dependencies (ports: vulkan, shaderc) and pin the registry baseline.
+         * vkfft-shim\build.vcxproj sets VcpkgEnableManifest=true and pins
+           VcpkgInstalledDir to <repo>\vcpkg_installed\, so MSBuild installs
+           the manifest into the standard vcpkg_installed\<triplet>\ tree as a
+           pre-build step of the shim (stamp-tracked; a no-op once installed).
+
+       Machine-specific paths live in build.local.props (user-edited):
+         VcpkgRoot    vcpkg root (must contain vcpkg.exe)
+         VSInstallDir Visual Studio 2022 with the LLVM (clang) component
+         GoExe        the Go executable (Go 1.27+)
+
+       IMPORTANT — space-free build path: the repository must be built through
+       a path that contains no spaces. cmd/go splits CGO_CFLAGS / CGO_LDFLAGS
+       on whitespace (quoted fields only protect whole arguments, not paths
+       embedded in -I/-L flags), so a repo path like "D:\Tongzhou Ji\..."
+       breaks the cgo invocation. If your checkout path has spaces, create a
+       junction (no admin needed) and build through it:
+         mklink /J C:\mumax-build "D:\Tongzhou Ji\Code\mumax-3-vulkan"
+         msbuild C:\mumax-build\build.proj
+       Validate enforces this.
+
+       Steps:
+         1. Validate the configured paths and the vcpkg manifest.
+         2. Build the VkFFT C++ shim with cl.exe   -> vkfft-shim\build\vkfftshim.lib
+            (MSBuild's manifest auto-restore installs the vcpkg dependencies
+            into vcpkg_installed\x64-windows\ on the way).
+         3. Build mumax3.exe with `go build -tags vulkan`, driven by the VS
+            LLVM clang (x86_64-pc-windows-msvc) + lld-link. vcvars64.bat puts
+            clang/lld-link/cl on PATH and sets INCLUDE/LIB, so cgo only needs
+            CC=clang plus the CGO_CFLAGS / CGO_LDFLAGS set below, which point
+            at the vcpkg install tree (headers + import/static libs).
+            -fuse-ld=lld must ALSO be passed via -ldflags=-extldflags=...:
+            cmd/link probes the linker flavor by running the bare CC driver
+            with a version flag that does not see CGO_LDFLAGS; without the
+            probe seeing LLD it injects the GNU-ld-only
+            fix_debug_gdb_scripts.ld linker script, which lld-link rejects
+            (golang/go#39326).
+         4. Copy vcpkg's vulkan-1.dll next to the exe (the vulkan-loader port
+            is dynamic; the GPU driver's own loader would also work, but the
+            bundled one makes the runtime deterministic).
+
+       Usage:
+         msbuild build.proj
+         msbuild build.proj -t:Clean
+  ===================================================================== -->
+
+  <Import Project="build.local.props" Condition="Exists('build.local.props')" />
+
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)'==''">Release</Configuration>
+    <Platform Condition="'$(Platform)'==''">x64</Platform>
+    <OutExe Condition="'$(OutExe)'==''">mumax3.exe</OutExe>
+    <!-- vcvars64.bat sits at a fixed location under the VS install. -->
+    <VcVarsBat>$(VSInstallDir)\VC\Auxiliary\Build\vcvars64.bat</VcVarsBat>
+    <!-- vcpkg: explicit property wins, then the VCPKG_ROOT environment
+         variable (set machine-wide by the one-time setup above). -->
+    <VcpkgRoot Condition="'$(VcpkgRoot)'=='' AND '$(VCPKG_ROOT)'!=''">$(VCPKG_ROOT)</VcpkgRoot>
+    <VcpkgExe>$(VcpkgRoot)\vcpkg.exe</VcpkgExe>
+    <!-- The standard manifest install tree for this platform; vkfft-shim\
+         build.vcxproj pins VcpkgInstalledDir to the same place, and cgo gets
+         these paths via CGO_CFLAGS / CGO_LDFLAGS below. -->
+    <VcpkgPkgDir>$(MSBuildProjectDirectory)\vcpkg_installed\$(Platform.ToLower())-windows</VcpkgPkgDir>
+  </PropertyGroup>
+
+  <Target Name="Validate">
+    <Error Condition="!Exists('build.local.props')"
+           Text="build.local.props not found. Create it (see the comments in build.proj) and set VcpkgRoot, VSInstallDir and GoExe." />
+    <!-- cgo flag parsing cannot cope with spaces in the repo path (see header
+         comment): require a space-free build path, e.g. a junction. -->
+    <Error Condition="$(MSBuildProjectDirectory.Contains(' '))"
+           Text="Build path '$(MSBuildProjectDirectory)' contains spaces, which breaks cgo's CGO_CFLAGS/CGO_LDFLAGS parsing. Create a space-free junction and build through it:  mklink /J C:\mumax-build &quot;$(MSBuildProjectDirectory)&quot;  then run  msbuild C:\mumax-build\build.proj" />
+    <Error Condition="'$(VcpkgRoot)'==''"
+           Text="VcpkgRoot is empty. Set it in build.local.props (or the VCPKG_ROOT environment variable)." />
+    <Error Condition="!Exists('$(VcpkgExe)')"
+           Text="vcpkg.exe not found at '$(VcpkgExe)'. Bootstrap vcpkg (bootstrap-vcpkg.bat) and fix VcpkgRoot in build.local.props." />
+    <Error Condition="!Exists('$(MSBuildProjectDirectory)\vcpkg.json')"
+           Text="vcpkg.json manifest not found at the repo root. Run `vcpkg new --application` + `vcpkg add port vulkan shaderc` (see README)." />
+    <Error Condition="'$(VSInstallDir)'==''"
+           Text="VSInstallDir is empty. Set it in build.local.props." />
+    <Error Condition="!Exists('$(VcVarsBat)')"
+           Text="vcvars64.bat not found at '$(VcVarsBat)'. Fix VSInstallDir in build.local.props (must be a VS install with the LLVM component)." />
+    <Error Condition="'$(GoExe)'==''"
+           Text="GoExe is empty. Set it in build.local.props." />
+  </Target>
+
+  <!-- Step 1: compile the VkFFT C++ shim into a static library with cl.exe.
+       MSBuild's vcpkg manifest integration (enabled inside the project) runs
+       `vcpkg install` as a pre-build step, so vcpkg_installed\<triplet>\ is
+       populated by the time the shim compiles. -->
+  <Target Name="BuildShim" DependsOnTargets="Validate">
+    <Message Text="Building VkFFT shim (cl.exe, C++17) -&gt; vkfft-shim\build\vkfftshim.lib" Importance="high" />
+    <MSBuild Projects="vkfft-shim\build.vcxproj"
+             Properties="Configuration=$(Configuration);Platform=$(Platform)" />
+  </Target>
+
+  <!-- Step 2: sanity-check that the vcpkg manifest tree is in place before
+       handing its paths to the Go toolchain. -->
+  <Target Name="CheckVcpkgTree" DependsOnTargets="BuildShim">
+    <Error Condition="!Exists('$(VcpkgPkgDir)\include\vulkan\vulkan.h')"
+           Text="vcpkg dependency tree incomplete: $(VcpkgPkgDir)\include\vulkan\vulkan.h missing. Run `vcpkg install` at the repo root (manifest mode) and retry." />
+    <Error Condition="!Exists('$(VcpkgPkgDir)\lib\vulkan-1.lib')"
+           Text="vcpkg dependency tree incomplete: $(VcpkgPkgDir)\lib\vulkan-1.lib missing. Run `vcpkg install` at the repo root (manifest mode) and retry." />
+  </Target>
+
+  <!-- Capture the git commit for the banner's "commit hash:" line. Git is
+       optional: if it is missing or this is not a git checkout, the hash stays
+       empty (same behaviour as before this target existed). -->
+  <Target Name="GetGitHash">
+    <Exec Command="git rev-parse --short HEAD"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          ConsoleToMsBuild="true"
+          ContinueOnError="true"
+          IgnoreExitCode="true"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="GitCommitHash" />
+    </Exec>
+  </Target>
+
+  <!-- Stamp a content hash of the shim library into the go build's ldflags.
+       Go's build cache does NOT track libraries passed via -l, so a change to
+       vkfft-shim alone would otherwise reuse the cached executable. Folding
+       the lib hash into -X main.vkfftShimID changes the cache key whenever the
+       shim is rebuilt, forcing a relink. git hash-object is used (git is
+       already a build dependency via GetGitHash) and accepts forward slashes
+       on Windows. -->
+  <Target Name="GetShimHash" DependsOnTargets="CheckVcpkgTree">
+    <Exec Command="git hash-object vkfft-shim/build/vkfftshim.lib"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          ConsoleToMsBuild="true"
+          ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="ShimHash" />
+    </Exec>
+  </Target>
+
+  <!-- Step 3: build mumax3.exe with the Vulkan backend. -->
+  <Target Name="BuildMumax3" DependsOnTargets="CheckVcpkgTree;GetGitHash;GetShimHash">
+    <Message Text="Building $(OutExe) (go build -tags vulkan, clang-msvc + lld-link)" Importance="high" />
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)"
+          Command="call &quot;$(VcVarsBat)&quot; &amp;&amp; set &quot;CGO_ENABLED=1&quot; &amp;&amp; set &quot;CC=clang&quot; &amp;&amp; set &quot;CGO_CFLAGS=-I$(VcpkgPkgDir)\include&quot; &amp;&amp; set &quot;CGO_LDFLAGS=-L$(VcpkgPkgDir)\lib&quot; &amp;&amp; &quot;$(GoExe)&quot; build -tags vulkan -ldflags=&quot;-extldflags=-fuse-ld=lld -X main.commitHash=$(GitCommitHash) -X main.vkfftShimID=$(ShimHash)&quot; -o &quot;$(OutExe)&quot; ./cmd/mumax3" />
+  </Target>
+
+  <!-- Step 4: the vcpkg vulkan-loader port is dynamic; put its import library's
+       DLL next to the exe so the loader version is deterministic. -->
+  <Target Name="DeployRuntime" DependsOnTargets="BuildMumax3">
+    <Copy SourceFiles="$(VcpkgPkgDir)\bin\vulkan-1.dll"
+          DestinationFolder="$(MSBuildProjectDirectory)"
+          Condition="Exists('$(VcpkgPkgDir)\bin\vulkan-1.dll')" />
+    <Warning Condition="!Exists('$(VcpkgPkgDir)\bin\vulkan-1.dll')"
+             Text="vulkan-1.dll not found under $(VcpkgPkgDir)\bin; the exe will rely on a Vulkan loader installed with the GPU driver." />
+  </Target>
+
+  <Target Name="Build" DependsOnTargets="DeployRuntime">
+    <Message Text="Done: $(MSBuildProjectDirectory)\$(OutExe)" Importance="high" />
+  </Target>
+
+  <Target Name="Clean">
+    <Delete Files="$(OutExe)" />
+    <Delete Files="vulkan-1.dll" />
+    <RemoveDir Directories="vkfft-shim\build" />
+  </Target>
+
+</Project>

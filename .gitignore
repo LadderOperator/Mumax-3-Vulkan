@@ -1,5 +1,18 @@
+# --- editor / OS junk ---
 *.swp
 *.swo
+*.*~
+.idea/
+.vscode/
+.vs/
+.DS_Store
+Thumbs.db
+
+# Windows stray redirect targets ("... > nul" typed in the wrong shell)
+/nul
+/bench/nul
+
+# --- mumax output / data dumps ---
 *.5
 *.6
 *.8
@@ -10,15 +23,39 @@
 *.table
 *.gplot
 *.pprof
+*.out
+*.tmp
+tmp/
 mx3
 *.tar.gz
 mumax3.*linux*cuda*
-*.*~
-tmp/
-*.tmp
-*.out
-.idea/
-.vscode/
+
+# --- generated docs / binaries (tracked-once exceptions live in the repo) ---
 doc/doc.exe
 bench/bench.exe
 bench/gpus_*.txt
+
+# --- Windows/MSBuild + vcpkg Vulkan-backend build artifacts ---
+obj/
+*.obj
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.vcxproj.user
+/vcpkg_installed/
+/vkfft-shim/build/
+/mumax3.exe
+/vulkan-1.dll
+
+# --- Go test / coverage ---
+*.test
+coverage.out
+
+# --- local machine-specific build config (paths differ per machine) ---
+/build.local.props
+
+# --- local agent scratch & plans (not part of the project) ---
+/.pi/

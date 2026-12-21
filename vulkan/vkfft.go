@@ -16,13 +16,12 @@
 package vulkan
 
 /*
-#cgo CFLAGS: -I${SRCDIR}/../vkfft-shim -I/home/escience/local/usr/include
-// libvkfftshim.a references glslang symbols that live in libshaderc_combined.a,
-// and each also references the other, so they must be linked inside a
-// --start-group or the linker drops one before it has seen the other's needs.
-// (compile.go links shaderc_combined for GLSL compilation; this group adds the
-// FFT shim and re-lists shaderc so both resolve.)
-#cgo LDFLAGS: -Wl,--start-group -L${SRCDIR}/../vkfft-shim/build -lvkfftshim -L/home/escience/src/llama.cpp-master/build-vk/vk-shaderc/lib/Release -lshaderc_combined -Wl,--end-group -L/home/escience/local/lib -lvulkan -lstdc++ -lpthread -ldl -lm
+// The shim header sits beside the VkFFT sources; this include path is
+// repo-relative so it resolves on every platform. The shim's link flags and
+// its dependencies (shaderc/glslang, the Vulkan loader) are platform-specific
+// and live in cgo_unix.go / cgo_windows.go; the Vulkan/shaderc include path
+// comes from CGO_CFLAGS (build.proj on Windows, vkfft-shim/build.sh on Linux).
+#cgo CFLAGS: -I${SRCDIR}/../vkfft-shim
 #include <stdlib.h>
 #include <vulkan/vulkan.h>
 #include "vkfft_shim.h"

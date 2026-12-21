@@ -10,6 +10,8 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
 	"sync"
 	"unsafe"
 )
@@ -18,16 +20,26 @@ import (
 // opaque tokens standing in for CUDA device pointers, and interprets them in
 // the five functions mumax3 injects through data.EnableGPU().
 //
+// There is no shared region: every Alloc is its own dedicated VkDeviceMemory
+// (the llama.cpp "no pool" model). The driver's single-allocation ceiling
+// (VkPhysicalDeviceMaintenance3Properties::maxMemoryAllocationSize, e.g.
+// 4GiB-64KiB on Intel iGPUs) therefore applies per field, not to the whole
+// working set — a simulation whose fields each fit in one allocation can use
+// a total working set far larger than that ceiling. Allocations are lazily
+// paged on unified memory, so reserving address space costs no physical RAM
+// until the field is actually written.
+//
 // Two policies, chosen at runtime from device capabilities:
 //
 //   - PolicyMapped (APU / integrated, or a discrete card with Resizable BAR):
-//     data lives in one large DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT region
-//     and the token IS a real host address. HtoD/DtoH are plain memcpy.
+//     each allocation is DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT and the token
+//     IS a real host address. HtoD/DtoH are plain memcpy.
 //
 //   - PolicyStaged (discrete card with no usable host-visible VRAM window):
-//     data lives in DEVICE_LOCAL memory the host cannot dereference, and the
-//     token is synthetic. HtoD/DtoH go through a host-visible staging buffer
-//     plus vkCmdCopyBuffer, matching CUDA's cudaMemcpy semantics.
+//     each allocation is DEVICE_LOCAL memory the host cannot dereference, and
+//     the token is synthetic (carved from a PROT_NONE reservation). HtoD/DtoH
+//     go through a host-visible staging buffer plus vkCmdCopyBuffer, matching
+//     CUDA's cudaMemcpy semantics.
 //
 // Both are invisible to mumax3. data.Slice never dereferences these pointers —
 // it only passes them to the injected functions — so the encoding is free and
@@ -37,11 +49,38 @@ type MemPool struct {
 	policy MemPolicy
 	mu     sync.Mutex
 
-	region *Arena // data
-	total  uint64
-	used   uint64
+	// entries maps each allocation's token (mapped host pointer, or synthetic
+	// address for the staged policy) to its dedicated VkBuffer + VkDeviceMemory.
+	entries map[uintptr]*poolEntry
+	used    uint64 // sum of aligned allocation sizes
+	total   uint64 // optional soft budget; 0 = unlimited
+
+	// freeList caches freed buffers for reuse by size. Reusing a buffer keeps
+	// its token stable, which mumax3's buf_check leak detector relies on (it
+	// counts distinct allocation tokens and assumes freed ones get reused, as
+	// CUDA's cuMemAlloc does). Bounded by freeCacheCap; beyond that, frees are
+	// destroyed instead of cached.
+	freeList     map[uint64][]*poolEntry
+	cachedBytes  uint64
+	freeCacheCap uint64
 
 	stage *Arena // staging area, PolicyStaged only
+
+	// Synthetic token space for the staged policy: a PROT_NONE reservation
+	// giving tokens stable, arithmetic-friendly addresses. GetElem/SetElem
+	// offset a token by index*4 and resolve must land back in the same
+	// allocation, so tokens need a contiguous, non-dereferenceable space.
+	tokenBase  unsafe.Pointer
+	tokenBump  uint64
+	tokenSpace uint64
+}
+
+// poolEntry is one dedicated allocation: a VkBuffer bound to its own
+// VkDeviceMemory, plus the token that stands in for a CUDA device pointer.
+type poolEntry struct {
+	buf  *Buffer        // VkBuffer + dedicated VkDeviceMemory (data at offset 0)
+	size uint64         // aligned allocation size
+	base unsafe.Pointer // token: mapped host pointer (mapped) or synthetic address (staged)
 }
 
 // MemPolicy selects how host<->device transfers are performed.
@@ -102,53 +141,114 @@ func (d *Device) DetectPolicy() MemPolicy {
 // Larger transfers are split across it.
 const stageChunk = 4 << 20 // 4 MiB
 
-// NewMemPool creates a pool of about totalBytes, choosing a policy from the
-// device's capabilities unless force overrides it.
+// stagedTokenSpace is the size of the synthetic-token reservation for the
+// staged policy. It is virtual address space only (PROT_NONE / MEM_RESERVE),
+// so reserving a large range costs nothing physical; 1 TiB far exceeds any
+// realistic working set.
+const stagedTokenSpace = 1 << 40
+
+// NewMemPool creates a memory pool, choosing a policy from the device's
+// capabilities unless force overrides it. totalBytes is an optional soft
+// budget (0 = unlimited): Alloc fails once the summed allocation sizes exceed
+// it. There is no shared region any more — each Alloc is a dedicated
+// VkDeviceMemory — so a working set larger than any single allocation's
+// ceiling is fine.
 func NewMemPool(d *Device, totalBytes uint64, force *MemPolicy) (*MemPool, error) {
 	p := d.DetectPolicy()
 	if force != nil {
 		p = *force
 	}
 
-	m := &MemPool{dev: d, policy: p, total: totalBytes}
+	m := &MemPool{
+		dev:          d,
+		policy:       p,
+		entries:      make(map[uintptr]*poolEntry),
+		freeList:     make(map[uint64][]*poolEntry),
+		total:        totalBytes,
+		freeCacheCap: freeCacheCap(),
+	}
 
-	if p == PolicyMapped {
-		a, err := NewArena(d, totalBytes)
+	if p == PolicyStaged {
+		st, err := NewArena(d, stageChunk)
 		if err != nil {
-			return nil, fmt.Errorf("mempool(mapped): %w", err)
+			return nil, fmt.Errorf("mempool(staging): %w", err)
 		}
-		m.region = a
-		return m, nil
+		m.stage = st
+		m.tokenSpace = stagedTokenSpace
+		m.tokenBase = reserveAddrSpace(m.tokenSpace)
+		if m.tokenBase == nil {
+			st.Close()
+			return nil, errors.New("mempool(staged): could not reserve token address space")
+		}
 	}
-
-	a, err := NewArenaDeviceLocal(d, totalBytes)
-	if err != nil {
-		return nil, fmt.Errorf("mempool(staged): %w", err)
-	}
-	m.region = a
-
-	st, err := NewArena(d, stageChunk)
-	if err != nil {
-		return nil, fmt.Errorf("mempool(staging): %w", err)
-	}
-	m.stage = st
 	return m, nil
+}
+
+// freeCacheCap returns the maximum bytes the free-list buffer cache may hold.
+// Freed buffers are cached for reuse so their tokens stay stable (mumax3's
+// buf_check leak detector counts distinct allocation tokens and assumes freed
+// ones are reused, as CUDA's cuMemAlloc does). MUMAX3_VK_FREECACHE_MB overrides
+// the default of 1 GiB. The cache is naturally bounded by peak usage; this cap
+// is a safety net against pathological alloc/free churn.
+func freeCacheCap() uint64 {
+	mb := uint64(1024)
+	if v := os.Getenv("MUMAX3_VK_FREECACHE_MB"); v != "" {
+		if n, err := strconv.ParseUint(v, 10, 64); err == nil {
+			mb = n
+		}
+	}
+	return mb << 20
 }
 
 // Policy reports the active policy.
 func (m *MemPool) Policy() MemPolicy { return m.policy }
 
-// Total returns the configured capacity.
-func (m *MemPool) Total() uint64 { return m.total }
-
-// Used returns bytes handed out, counted by size class.
+// Used returns bytes handed out (sum of aligned allocation sizes).
 func (m *MemPool) Used() uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.used
 }
 
-// Alloc carves out a block and returns its token.
+// State returns the pool's current accounting for diagnostics: bytes in active
+// allocations, bytes held in the free-list cache, and the live allocation count.
+func (m *MemPool) State() (used, cached uint64, entries int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.used, m.cachedBytes, len(m.entries)
+}
+
+// LogState prints the pool's memory accounting with a descriptive label.
+// No-op unless MUMAX3_VK_MEMLOG is set.
+func (m *MemPool) LogState(label string) {
+	used, cached, entries := m.State()
+	LogMem("%s: pool used=%s free-cache=%s live-allocs=%d", label, humanBytes(used), humanBytes(cached), entries)
+}
+
+// DrainFreeCache destroys every buffer held in the free-list cache, returning
+// their VkDeviceMemory to the driver. Called on mesh resize: buffers cached at
+// the old grid size will never be reused at the new size, so holding them only
+// inflates peak VRAM at the moment the next (larger) size is loaded.
+func (m *MemPool) DrainFreeCache() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	var released uint64
+	for _, list := range m.freeList {
+		for _, e := range list {
+			m.destroyEntry(e)
+			n++
+			released += e.size
+		}
+	}
+	m.freeList = make(map[uint64][]*poolEntry)
+	m.cachedBytes = 0
+	LogMem("drain free-cache: %d buffers, %s released to driver", n, humanBytes(released))
+}
+
+// Alloc carves out a dedicated allocation and returns its token. Each call is
+// its own VkDeviceMemory, so there is no shared capacity to run out of — only
+// the optional soft budget total, and the driver's per-allocation ceiling.
 func (m *MemPool) Alloc(bytes int64) (unsafe.Pointer, error) {
 	if bytes <= 0 {
 		return nil, errors.New("MemPool: non-positive size")
@@ -157,53 +257,160 @@ func (m *MemPool) Alloc(bytes int64) (unsafe.Pointer, error) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.used+sz > m.total {
-		return nil, fmt.Errorf("MemPool: out of space (need %d, used %d of %d)", sz, m.used, m.total)
+	if m.total > 0 && m.used+sz > m.total {
+		return nil, fmt.Errorf("MemPool: budget exhausted (need %d, used %d of %d)", sz, m.used, m.total)
 	}
-	tok, err := m.region.Alloc(bytes)
+	// Reuse a freed buffer of exactly this size when available. This keeps the
+	// token stable across alloc/free cycles (buf_check) and avoids churning
+	// VkDeviceMemory. The buffer remains dedicated — only its lifetime is
+	// extended, never shared with another live allocation.
+	if free := m.freeList[sz]; len(free) > 0 {
+		e := free[len(free)-1]
+		m.freeList[sz] = free[:len(free)-1]
+		m.cachedBytes -= e.size
+		m.entries[uintptr(e.base)] = e
+		m.used += e.size
+		if MemLogEnabled() && e.size >= memLogAllocThreshold {
+			LogMem("Alloc reuse %s (free-cache hit)", humanBytes(e.size))
+		}
+		return e.base, nil
+	}
+	buf, token, err := m.allocStandalone(sz)
 	if err != nil {
 		return nil, err
 	}
+	m.entries[uintptr(token)] = &poolEntry{buf: buf, size: sz, base: token}
 	m.used += sz
-	return tok, nil
+	if MemLogEnabled() && sz >= memLogAllocThreshold {
+		LogMem("Alloc new %s (pool used=%s free-cache=%s)", humanBytes(sz), humanBytes(m.used), humanBytes(m.cachedBytes))
+	}
+	return token, nil
 }
 
-// BufferOf returns the shader-side VkBuffer view of a token.
-//
-// SubBuffer rather than BufferOf: mumax3 offsets component pointers before
-// copying (see cuda.GetElem), so the token may point inside a block rather
-// than at its start.
-func (m *MemPool) BufferOf(tok unsafe.Pointer) (*Buffer, error) {
-	return m.region.SubBuffer(tok)
+// allocStandalone creates one dedicated VkBuffer + VkDeviceMemory. For the
+// mapped policy it persistently maps the memory and returns the host pointer
+// as the token; for the staged policy it returns a synthetic token carved from
+// the PROT_NONE reservation.
+func (m *MemPool) allocStandalone(sz uint64) (*Buffer, unsafe.Pointer, error) {
+	d := m.dev
+	var ci C.VkBufferCreateInfo
+	ci.sType = C.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO
+	ci.size = C.VkDeviceSize(sz)
+	ci.usage = C.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+		C.VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+		C.VK_BUFFER_USAGE_TRANSFER_DST_BIT
+	ci.sharingMode = C.VK_SHARING_MODE_EXCLUSIVE
+
+	var buf C.VkBuffer
+	if r := C.vkCreateBuffer(d.dev, &ci, nil, &buf); r != C.VK_SUCCESS {
+		return nil, nil, fmt.Errorf("mempool: vkCreateBuffer(size=%d): %d", sz, int32(r))
+	}
+	var req C.VkMemoryRequirements
+	C.vkGetBufferMemoryRequirements(d.dev, buf, &req)
+
+	want := C.VkMemoryPropertyFlags(C.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+	if m.policy == PolicyMapped {
+		want = C.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | C.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+	}
+	idx := d.findMemType(uint32(req.memoryTypeBits), want, uint64(req.size))
+
+	var mi C.VkMemoryAllocateInfo
+	mi.sType = C.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO
+	mi.allocationSize = req.size
+	mi.memoryTypeIndex = C.uint32_t(idx)
+	var mem C.VkDeviceMemory
+	if r := C.vkAllocateMemory(d.dev, &mi, nil, &mem); r != C.VK_SUCCESS {
+		C.vkDestroyBuffer(d.dev, buf, nil)
+		return nil, nil, fmt.Errorf("mempool: vkAllocateMemory(size=%d,type=%d): %d "+
+			"(one allocation cannot exceed the driver's per-allocation limit; "+
+			"this field may be too large for a single buffer)",
+			req.size, idx, int32(r))
+	}
+	if r := C.vkBindBufferMemory(d.dev, buf, mem, 0); r != C.VK_SUCCESS {
+		C.vkFreeMemory(d.dev, mem, nil)
+		C.vkDestroyBuffer(d.dev, buf, nil)
+		return nil, nil, fmt.Errorf("mempool: vkBindBufferMemory: %d", int32(r))
+	}
+	b := &Buffer{handle: buf, mem: mem, size: uint64(req.size), dev: d}
+
+	if m.policy == PolicyMapped {
+		var p unsafe.Pointer
+		if r := C.vkMapMemory(d.dev, mem, 0, C.VkDeviceSize(req.size), 0, &p); r != C.VK_SUCCESS {
+			C.vkFreeMemory(d.dev, mem, nil)
+			C.vkDestroyBuffer(d.dev, buf, nil)
+			return nil, nil, fmt.Errorf("mempool: vkMapMemory: %d", int32(r))
+		}
+		return b, p, nil
+	}
+	// Staged: synthetic token carved from the PROT_NONE reservation.
+	if m.tokenBase == nil || m.tokenBump+sz > m.tokenSpace {
+		C.vkFreeMemory(d.dev, mem, nil)
+		C.vkDestroyBuffer(d.dev, buf, nil)
+		return nil, nil, errors.New("mempool(staged): token address space exhausted")
+	}
+	token := unsafe.Pointer(uintptr(m.tokenBase) + uintptr(m.tokenBump))
+	m.tokenBump += sz
+	return b, token, nil
+}
+
+// resolveLocked finds the allocation containing tok and the byte offset of tok
+// within it. tok may be an allocation's exact token or point inside it
+// (GetElem/SetElem offset a component pointer by index). The caller must hold
+// m.mu.
+func (m *MemPool) resolveLocked(tok unsafe.Pointer, length uint64) (*poolEntry, uint64, error) {
+	t := uintptr(tok)
+	if e, ok := m.entries[t]; ok {
+		if length > e.size {
+			return nil, 0, errors.New("MemPool: copy extends past allocation")
+		}
+		return e, 0, nil
+	}
+	for base, e := range m.entries {
+		if t >= base && t-base < uintptr(e.size) {
+			rel := uint64(t - base)
+			if rel+length > e.size {
+				return nil, 0, errors.New("MemPool: copy extends past allocation")
+			}
+			return e, rel, nil
+		}
+	}
+	return nil, 0, errors.New("MemPool: pointer not owned here")
+}
+
+// resolve is resolveLocked with locking.
+func (m *MemPool) resolve(tok unsafe.Pointer, length uint64) (*poolEntry, uint64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.resolveLocked(tok, length)
 }
 
 // Bindable returns a shader-binding view covering [tok, tok+length).
 //
-// Unlike BufferOf, the returned view addresses exactly the requested range:
-// a token pointing inside a block gets descOff = relative offset, so a
-// BindBuffers descriptor starts at the token, not at the block start. The
-// view is arena-owned; Free() on it is a no-op.
+// The returned view addresses exactly the requested range: a token pointing
+// inside an allocation gets descOff = relative offset, so a BindBuffers
+// descriptor starts at the token, not at the allocation start. The view is
+// pool-owned; Free() on it is a no-op.
 //
-// length <= 0 binds from the token to the end of the containing block. The
+// length <= 0 binds from the token to the end of the containing allocation. The
 // kernel glue uses this: a k_*_async call carries no buffer sizes, and the
-// block always covers at least the data the caller allocated, so a
-// descriptor range reaching the block end is sound (shaders stay within
+// allocation always covers at least the data the caller allocated, so a
+// descriptor range reaching the allocation end is sound (shaders stay within
 // their logical bounds via their own guards).
 func (m *MemPool) Bindable(tok unsafe.Pointer, length int64) (*Buffer, error) {
-	// Validate the token lives in a block (length 1 is always in range).
-	blk, rel, err := m.region.resolveToken(tok, 1)
+	// Validate the token lives in an allocation (length 1 is always in range).
+	e, rel, err := m.resolve(tok, 1)
 	if err != nil {
 		return nil, err
 	}
 	if length <= 0 {
-		length = int64(blk.size - rel)
-	} else if rel+uint64(length) > blk.size {
-		return nil, errors.New("MemPool: Bindable: range extends past block")
+		length = int64(e.size - rel)
+	} else if rel+uint64(length) > e.size {
+		return nil, errors.New("MemPool: Bindable: range extends past allocation")
 	}
 	return &Buffer{
-		handle:     blk.buf,
-		mem:        m.region.mem,
-		offset:     blk.offset + rel,
+		handle:     e.buf.handle,
+		mem:        e.buf.mem,
+		offset:     0,
 		descOff:    rel,
 		size:       uint64(length),
 		dev:        m.dev,
@@ -211,28 +418,47 @@ func (m *MemPool) Bindable(tok unsafe.Pointer, length int64) (*Buffer, error) {
 	}, nil
 }
 
-// Free returns a block for reuse.
+// Free releases an allocation.
 //
-// Dispatches are asynchronous, so a kernel may still be writing this block
-// when it is freed (and the memory handed to the next allocation). Drain the
-// queue before returning the block to the free list; frees are rare (slice
-// destruction, resize), so the wait is acceptable.
+// Dispatches are asynchronous, so a kernel may still be writing this memory
+// when it is freed. Drain the queue before unmapping and destroying the
+// buffer; frees are rare (slice destruction, resize), so the wait is fine.
 func (m *MemPool) Free(tok unsafe.Pointer) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	e, _, err := m.resolveLocked(tok, 1)
+	if err != nil {
+		return // not ours: already freed, or a foreign pointer
+	}
 	if m.dev != nil {
 		m.dev.Sync()
 	}
-	sz := uint64(arenaAlign)
-	if b, ok := m.region.lookup(tok); ok {
-		sz = b.size
-	}
-	m.region.Free(tok) // takes the region's own lock; no reverse ordering exists
-	if m.used >= sz {
-		m.used -= sz
+	delete(m.entries, uintptr(e.base))
+	if m.used >= e.size {
+		m.used -= e.size
 	} else {
 		m.used = 0
 	}
+	// Cache the buffer for reuse (keeps its token stable for buf_check) unless
+	// the cache is full, in which case release it back to the driver.
+	if m.cachedBytes+e.size <= m.freeCacheCap {
+		m.freeList[e.size] = append(m.freeList[e.size], e)
+		m.cachedBytes += e.size
+	} else {
+		m.destroyEntry(e)
+	}
+}
+
+// destroyEntry releases a buffer's VkDeviceMemory and VkBuffer (unmapping it
+// first for the mapped policy). Used when the free cache is full or the pool
+// is closing.
+func (m *MemPool) destroyEntry(e *poolEntry) {
+	d := m.dev.dev
+	if m.policy == PolicyMapped {
+		C.vkUnmapMemory(d, e.buf.mem)
+	}
+	C.vkDestroyBuffer(d, e.buf.handle, nil)
+	C.vkFreeMemory(d, e.buf.mem, nil)
 }
 
 // HtoD copies host bytes into a token.
@@ -241,10 +467,10 @@ func (m *MemPool) HtoD(dst unsafe.Pointer, data []byte) error {
 		return nil
 	}
 	if m.policy == PolicyMapped {
-		// A token may point inside a block (GetElem/SetElem offset a
+		// A token may point inside an allocation (GetElem/SetElem offset a
 		// component pointer by index). Copy at the token address, not at the
-		// block start.
-		if _, _, err := m.region.resolveToken(dst, uint64(len(data))); err != nil {
+		// allocation start.
+		if _, _, err := m.resolve(dst, uint64(len(data))); err != nil {
 			return err
 		}
 		C.memcpy(dst, unsafe.Pointer(&data[0]), C.size_t(len(data)))
@@ -259,7 +485,7 @@ func (m *MemPool) DtoH(dst []byte, src unsafe.Pointer) error {
 		return nil
 	}
 	if m.policy == PolicyMapped {
-		if _, _, err := m.region.resolveToken(src, uint64(len(dst))); err != nil {
+		if _, _, err := m.resolve(src, uint64(len(dst))); err != nil {
 			return err
 		}
 		C.memcpy(unsafe.Pointer(&dst[0]), src, C.size_t(len(dst)))
@@ -322,11 +548,11 @@ func (m *MemPool) copyFrom(src unsafe.Pointer, data []byte) error {
 
 // transfer performs one chunked, staged host<->device copy.
 func (m *MemPool) transfer(tok unsafe.Pointer, data []byte, toDevice bool) error {
-	blk, rel, err := m.region.resolveToken(tok, uint64(len(data)))
+	e, rel, err := m.resolve(tok, uint64(len(data)))
 	if err != nil {
 		return err
 	}
-	dbuf := m.region.viewOf(blk)
+	dbuf := e.buf
 
 	for off := 0; off < len(data); off += stageChunk {
 		ch := data[off:]
@@ -430,18 +656,33 @@ func copyRegionSlot(srcOff, dstOff C.VkDeviceSize, size C.VkDeviceSize) unsafe.P
 	return p
 }
 
-// Close releases every region.
+// Close releases every allocation, the staging arena, and the token
+// reservation. Outstanding tokens become invalid.
 func (m *MemPool) Close() {
 	if m == nil || m.dev == nil {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.region != nil {
-		m.region.Close()
+	m.dev.Sync() // drain before unmapping/freeing
+	for _, e := range m.entries {
+		m.destroyEntry(e)
 	}
+	m.entries = make(map[uintptr]*poolEntry)
+	for _, list := range m.freeList {
+		for _, e := range list {
+			m.destroyEntry(e)
+		}
+	}
+	m.freeList = make(map[uint64][]*poolEntry)
+	m.cachedBytes = 0
+	m.used = 0
 	if m.stage != nil {
 		m.stage.Close()
+	}
+	if m.tokenBase != nil {
+		releaseAddrSpace(m.tokenBase, m.tokenSpace)
+		m.tokenBase = nil
 	}
 	m.dev = nil
 }
