@@ -153,5 +153,37 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          name: "mumax³ v3.12 — Vulkan backend (Windows build, experimental)"
+          body: |
+            Unofficial experimental Windows build of mumax³ v3.12 with a Vulkan compute backend.
+            The original CUDA backend is unchanged and still the default build; the Vulkan backend
+            lets mumax³ run on Vulkan 1.1+ GPUs from NVIDIA, AMD and Intel without the CUDA toolkit.
+
+            ### What's included
+
+            - `mumax3.exe` — Windows x64 Vulkan build
+            - `vulkan-1.dll` — bundled Vulkan loader
+
+            ### Highlights
+
+            - Cross-vendor Vulkan backend for discrete GPUs and integrated/APU graphics.
+            - Faster command submission: batched GPU work, cached descriptor sets, and VkFFT recorded
+              directly into the shared command buffer.
+            - Lower host memory peaks: cached demag kernels are streamed on demand; on Intel UHD
+              Graphics 730, 8192×8192 peak working set dropped from ~23.9 GB to ~13.6 GB.
+            - Faster demagnetization FFT: in-place padded FFT buffers and dynamic reduction grids.
+            - Benchmarks (2048×2048, `bench/bench.mx3`):
+              - RTX 2060 Vulkan: **2.52×10⁸ cells·evals/s** (33rd / 60, near GTX 1660 Ti class)
+              - Intel Arc 140T Vulkan: **9.59×10⁷** (51st / 60)
+              - Intel UHD Graphics 730 Vulkan: **3.14×10⁷**
+            - Validation: 173 / 177 `.mx3` scripts pass, plus 5 / 5 `.go` tests. The remaining four
+              cases sit at the float32/RNG tolerance boundary.
+
+            ### Notes
+
+            - Experimental, unofficial fork. Not bit-identical to CUDA (float32 operation order and
+              RNG differ).
+            - Personal hobby project; provided “as is” under GNU GPL v3, with no warranty or
+              maintenance commitment.
+            - Full details, benchmark data and known limitations are in the README.
           files: mumax3.12_windows_vulkan.zip
-          generate_release_notes: true
