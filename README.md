@@ -86,10 +86,14 @@ values in `bench/gpus.txt`.
 | **59** | **Intel UHD Graphics 730 (Vulkan APU)** | **3.143e7** |
 | 60 | 940MX | 2.658e7 |
 
-In words: RTX 2060 Vulkan lands 33rd / 60, just behind the CUDA RTX 2060. Radeon 8060S
-is 45th (GTX 980 / Quadro M5000 range). Intel Arc 140T is 54th (GTX 860M range). The two
-integrated GPUs — UHD 770 at 56th and UHD 730 at 59th — land in the MX150 / MX250 range.
-This table mixes vendors and backends; it is a rough reference, not a CUDA parity test.
+In words: RTX 2060 Vulkan lands **33rd / 60**, between the GTX TITAN X (Pascal) (32nd,
+2.748e8) and the GTX 1660 Ti (34th, 2.474e8) — GTX 1660 Ti class, rather than the
+GTX 1080 / GTX 1070 range. This is the **first Vulkan entry to reach the middle of the
+60-entry leaderboard**, a milestone worth noting for a cross-vendor backend. Radeon
+8060S is 45th (GTX 980 / Quadro M5000 range). Intel Arc 140T is 54th (GTX 860M range).
+The two integrated GPUs — UHD 770 at 56th and UHD 730 at 59th — land in the MX150 / MX250
+range. This table mixes vendors and backends; it is a rough reference, not a CUDA parity
+test.
 
 ### Scaling and CUDA comparison
 
