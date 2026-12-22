@@ -1,0 +1,51 @@
+// vkpadmul.comp — combined zero-pad + Bsat*vol scaling for the Vulkan demag
+// forward FFT. Writes the whole H(X)-padded VkFFT working buffer in one pass:
+// active input region gets Bsat*vol*m, all padding (including the Nx+2 tail)
+// is zeroed. This replaces zero1_async + copypadmul2 + vkpad for Vulkan.
+//
+// Layout (X fastest):
+//   dst padded: dst[(z*Dy + y)*Hs + x]   (total Hs*Dy*Dz floats)
+//   src packed: src[(z*Sy + y)*Sx + x]   (total Sx*Sy*Sz floats)
+// Push constants (36 bytes): Hs,Dy,Dz,Sx,Sy,Sz (int), Ms_mul,mu0 (float),
+// MsNull (uint).
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufDst { float dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufSrc { float src[]; };
+layout(set = 0, binding = 2, std430) buffer BufMs  { float Ms_[]; };
+layout(set = 0, binding = 3, std430) buffer BufVol { float vol[]; };
+
+layout(push_constant) uniform PC {
+    int   Hs;
+    int   Dy;
+    int   Dz;
+    int   Sx;
+    int   Sy;
+    int   Sz;
+    float Ms_mul;
+    float mu0;
+    uint  MsNull;
+} pc;
+
+#define AMUL(arr, mul, i, isNull) \
+    ((isNull == 1u) ? (mul) : ((mul) * arr[i]))
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uint Hs = uint(pc.Hs), Dy = uint(pc.Dy), Dz = uint(pc.Dz);
+    uint total = Hs * Dy * Dz;
+    if (i >= total) return;
+
+    uint x = i % Hs;
+    uint y = (i / Hs) % Dy;
+    uint z = i / (Hs * Dy);
+
+    if (x < uint(pc.Sx) && y < uint(pc.Sy) && z < uint(pc.Sz)) {
+        uint sI = (z * uint(pc.Sy) + y) * uint(pc.Sx) + x;
+        float Bsat = pc.mu0 * AMUL(Ms_, pc.Ms_mul, sI, pc.MsNull);
+        dst[i] = Bsat * vol[sI] * src[sI];
+    } else {
+        dst[i] = 0.0;
+    }
+}

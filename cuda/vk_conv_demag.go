@@ -1,8 +1,9 @@
 //go:build vulkan
 
 // Vulkan backend: demag convolution.
-// Vulkan counterpart of conv_demag.go: identical logic, but zero1_async comes
-// from vk_mem.go (pool memset) instead of cu.MemsetD32Async.
+// Vulkan counterpart of conv_demag.go: identical logic, but uses one padded
+// in-place VkFFT buffer per component and fused pad/unpad shaders, eliminating
+// the generic fft3DR2C/C2R pad+copy+unpad round-trips.
 
 package cuda
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/mumax/3/data"
 	"github.com/mumax/3/util"
+	"github.com/mumax/3/vulkan"
 )
 
 // Stores the necessary state to perform FFT-accelerated convolution
@@ -24,8 +26,7 @@ type DemagConvolution struct {
 	fftRBuf          [3]*data.Slice    // FFT input buf; 2D: Z shares storage with X.
 	fftCBuf          [3]*data.Slice    // FFT output buf; 2D: Z shares storage with X.
 	kern             [3][3]*data.Slice // FFT kernel on device
-	fwPlan           fft3DR2CPlan      // Forward FFT (1 component)
-	bwPlan           fft3DC2RPlan      // Backward FFT (1 component)
+	plans            [3]*fft3DR2CPlan  // one in-place plan per padded component buffer (2D: Z shares X)
 }
 
 // Initializes a convolution to evaluate the demag field for the given mesh geometry.
@@ -126,46 +127,54 @@ func (c *DemagConvolution) is2D() bool {
 	return c.inputSize[Z] == 1
 }
 
-// forward FFT component i
+// forward FFT component i: zero-pad+scale directly into the padded VkFFT
+// buffer, then run R2C in place there (no separate pad/copy buffers).
 func (c *DemagConvolution) fwFFT(i int, inp, vol *data.Slice, Msat MSlice) {
-	zero1_async(c.fftRBuf[i])
 	in := inp.Comp(i)
-	copyPadMul(c.fftRBuf[i], in, vol, c.realKernSize, c.inputSize, Msat)
-	c.fwPlan.ExecAsync(c.fftRBuf[i], c.fftCBuf[i])
+	vkPadMulPadded(c.fftRBuf[i], in, vol, Msat, c.fftRBuf[i].Size(), c.inputSize)
+	c.plans[i].RunInPlace(c.fftRBuf[i], false)
 }
 
-// backward FFT component i
+// backward FFT component i: run C2R in place on the spectrum buffer, then
+// extract the input box directly out of the padded output.
 func (c *DemagConvolution) bwFFT(i int, outp *data.Slice) {
-	c.bwPlan.ExecAsync(c.fftCBuf[i], c.fftRBuf[i])
+	c.plans[i].RunInPlace(c.fftCBuf[i], true)
 	out := outp.Comp(i)
-	copyUnPad(out, c.fftRBuf[i], c.inputSize, c.realKernSize)
+	vkUnpadOut(out, c.fftCBuf[i], c.inputSize, c.fftCBuf[i].Size())
 }
 
 func (c *DemagConvolution) init(load func(i, j int) *data.Slice, releaseHost bool) {
-	// init device buffers
-	// 2D re-uses fftBuf[X] as fftBuf[Z], 3D needs all 3 fftBufs.
+	// One padded buffer per component serves as VkFFT input, spectrum and
+	// inverse output (VkFFT runs in place). 2D reuses X for Z.
 	nc := fftR2COutputSizeFloats(c.realKernSize)
-	c.fftCBuf[X] = NewSlice(1, nc)
-	c.fftCBuf[Y] = NewSlice(1, nc)
-	if c.is2D() {
-		c.fftCBuf[Z] = c.fftCBuf[X]
-	} else {
-		c.fftCBuf[Z] = NewSlice(1, nc)
-	}
-
-	c.fftRBuf[X] = NewSlice(1, c.realKernSize)
-	c.fftRBuf[Y] = NewSlice(1, c.realKernSize)
+	c.fftRBuf[X] = NewSlice(1, nc)
+	c.fftRBuf[Y] = NewSlice(1, nc)
+	c.fftCBuf[X] = c.fftRBuf[X]
+	c.fftCBuf[Y] = c.fftRBuf[Y]
 	if c.is2D() {
 		c.fftRBuf[Z] = c.fftRBuf[X]
+		c.fftCBuf[Z] = c.fftRBuf[X]
 	} else {
-		c.fftRBuf[Z] = NewSlice(1, c.realKernSize)
+		c.fftRBuf[Z] = NewSlice(1, nc)
+		c.fftCBuf[Z] = c.fftRBuf[Z]
 	}
 
-	// init FFT plans
-	c.fwPlan = newFFT3DR2C(c.realKernSize[X], c.realKernSize[Y], c.realKernSize[Z])
-	c.bwPlan = newFFT3DC2R(c.realKernSize[X], c.realKernSize[Y], c.realKernSize[Z])
-
-	// init FFT kernel
+	// init FFT plans, one bound to each padded component buffer
+	bindBuf := func(s *data.Slice) *vulkan.Buffer {
+		nbytes := int64(s.Len()) * sizeofFloat32
+		b, err := vkPool.Bindable(s.DevPtr(0), nbytes)
+		if err != nil {
+			panic("cuda (vulkan): demag plan bind: " + err.Error())
+		}
+		return b
+	}
+	c.plans[X] = newFFT3DR2COn(c.realKernSize[X], c.realKernSize[Y], c.realKernSize[Z], bindBuf(c.fftRBuf[X]))
+	c.plans[Y] = newFFT3DR2COn(c.realKernSize[X], c.realKernSize[Y], c.realKernSize[Z], bindBuf(c.fftRBuf[Y]))
+	if c.is2D() {
+		c.plans[Z] = c.plans[X]
+	} else {
+		c.plans[Z] = newFFT3DR2COn(c.realKernSize[X], c.realKernSize[Y], c.realKernSize[Z], bindBuf(c.fftRBuf[Z]))
+	}
 
 	// logic size of FFT(kernel): store real parts only
 	c.fftKernLogicSize = fftR2COutputSizeFloats(c.realKernSize)
@@ -176,8 +185,9 @@ func (c *DemagConvolution) init(load func(i, j int) *data.Slice, releaseHost boo
 	// X mirror symmetry already exploited: FFT(kernel) is purely real.
 	physKSize := [3]int{c.fftKernLogicSize[X], c.fftKernLogicSize[Y]/2 + 1, c.fftKernLogicSize[Z]/2 + 1}
 
-	output := c.fftCBuf[0]
-	input := c.fftRBuf[0]
+	output := c.fftRBuf[0]
+	packed := NewSlice(1, c.realKernSize)
+	defer packed.Free()
 	fftKern := data.NewSlice(1, physKSize)
 	kCSize := physKSize
 	kCSize[X] *= 2                     // size of kernel after removing Y,Z redundant parts, but still complex
@@ -192,21 +202,18 @@ func (c *DemagConvolution) init(load func(i, j int) *data.Slice, releaseHost boo
 			}
 			realKern := load(i, j)
 			if realKern != nil { // ignore 0's
-				// FW FFT
-				data.Copy(input, realKern)
+				data.Copy(packed, realKern)
 				if releaseHost {
 					// realKern is a host-side cached kernel (up to 1 GiB per
 					// component at 8192^2). It has been uploaded; drop its CPU
 					// backing now so GC can reclaim it before the next component.
 					realKern.Disable()
 				}
-				c.fwPlan.ExecAsync(input, output)
+				vkPadPacked(output, packed, c.realKernSize[X], c.realKernSize[Y], c.realKernSize[Z], nc[X])
+				c.plans[X].RunInPlace(output, false)
 
-				// Copy only the non-redundant part (first kCSize[Y] rows of
-				// the first kCSize[Z] planes) straight from the GPU output
-				// into kCmplx. The old path downloaded the full output into a
-				// second host slice (kfull, +1 GiB at 8192^2) and copied the
-				// subset on the CPU.
+				// Copy only the non-redundant part straight from the padded
+				// GPU output into kCmplx (rows are contiguous with Hs stride).
 				rowFloats := kCSize[Y] * kCSize[X]
 				rowBytes := int64(rowFloats) * sizeofFloat32
 				planeFloats := outSize[X] * outSize[Y]
@@ -218,7 +225,7 @@ func (c *DemagConvolution) init(load func(i, j int) *data.Slice, releaseHost boo
 				}
 
 				// extract real parts (X symmetry)
-				scaleRealParts(fftKern, kCmplx, 1/float32(c.fwPlan.InputLen()))
+				scaleRealParts(fftKern, kCmplx, 1/float32(c.plans[X].InputLen()))
 				c.kern[i][j] = GPUCopy(fftKern)
 				if releaseHost {
 					runtime.GC() // reclaim the just-released cached kernel slice
@@ -232,6 +239,20 @@ func (c *DemagConvolution) Free() {
 	if c == nil {
 		return
 	}
+	// Destroy plans first: their VkFFT state borrows the buffer handles.
+	for i := 0; i < 3; i++ {
+		p := c.plans[i]
+		if p == nil {
+			continue
+		}
+		p.Free()
+		for j := i + 1; j < 3; j++ {
+			if c.plans[j] == p {
+				c.plans[j] = nil
+			}
+		}
+		c.plans[i] = nil
+	}
 	c.inputSize = [3]int{}
 	c.realKernSize = [3]int{}
 	for i := 0; i < 3; i++ {
@@ -244,9 +265,6 @@ func (c *DemagConvolution) Free() {
 			c.kern[i][j].Free()
 			c.kern[i][j] = nil
 		}
-		c.fwPlan.Free()
-		c.bwPlan.Free()
-
 		cudaCtx.SetCurrent()
 	}
 }

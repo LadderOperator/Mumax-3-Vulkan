@@ -100,6 +100,46 @@ func (p *fftplan) initFFTPlan(Nx, Ny, Nz int) {
 	p.plan = plan
 }
 
+// initFFTPlanOn builds a plan that always operates on the caller-provided
+// buffer (the plan does not allocate or own storage). Used by the demag path
+// so each component buffer has its own VkFFT plan and no descriptor switching
+// happens between batched FFTs.
+func (p *fftplan) initFFTPlanOn(Nx, Ny, Nz int, buf *vulkan.Buffer) {
+	sizes := []int{Nx, Ny, Nz}
+	dev, err := vulkan.DefaultDevice()
+	if err != nil {
+		panic("cuda (vulkan): " + err.Error())
+	}
+	plan, err := dev.NewFFTPlan(sizes, true, false, buf)
+	if err != nil {
+		panic("cuda (vulkan): FFT plan create: " + err.Error())
+	}
+	p.dev = dev
+	p.plan = plan
+	p.buf = nil
+}
+
+// RunInPlace records an in-place FFT on buf directly, without the extra
+// packed->working->output copies used by ExecAsync. buf must already be in
+// VkFFT's padded in-place layout and hold at least BufferFloats floats. Used
+// by the demag hot path with pre-padded buffers.
+func (p *fftplan) RunInPlace(buf *data.Slice, inverse bool) {
+	if p == nil || p.plan == nil {
+		panic("cuda (vulkan): FFT plan not initialised")
+	}
+	if buf == nil || uint64(buf.Len()) < p.plan.BufferFloats {
+		panic("cuda (vulkan): RunInPlace: buffer too small")
+	}
+	nbytes := int64(buf.Len()) * sizeofFloat32
+	b, err := vulkan.ActivePool().Bindable(buf.DevPtr(0), nbytes)
+	if err != nil {
+		panic("cuda (vulkan): RunInPlace bind: " + err.Error())
+	}
+	if err := p.plan.RunBuffer(b, inverse); err != nil {
+		panic("cuda (vulkan): RunInPlace run: " + err.Error())
+	}
+}
+
 // 3D single-precision real-to-complex FFT plan.
 type fft3DR2CPlan struct {
 	fftplan
@@ -110,6 +150,14 @@ type fft3DR2CPlan struct {
 func newFFT3DR2C(Nx, Ny, Nz int) fft3DR2CPlan {
 	p := fft3DR2CPlan{size: [3]int{Nx, Ny, Nz}}
 	p.initFFTPlan(Nx, Ny, Nz)
+	return p
+}
+
+// newFFT3DR2COn creates a plan bound to an existing padded buffer (borrowed,
+// not owned). The buffer must hold FFTPlanSizeBytes for this shape.
+func newFFT3DR2COn(Nx, Ny, Nz int, buf *vulkan.Buffer) *fft3DR2CPlan {
+	p := &fft3DR2CPlan{size: [3]int{Nx, Ny, Nz}}
+	p.initFFTPlanOn(Nx, Ny, Nz, buf)
 	return p
 }
 

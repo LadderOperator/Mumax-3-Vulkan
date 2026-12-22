@@ -49,7 +49,7 @@ func Dot(a, b *data.Slice) float32 {
 func MaxAbs(in *data.Slice) float32 {
 	util.Argument(in.NComp() == 1)
 	out := reduceBuf(0)
-	k_reducemaxabs_async(in.DevPtr(0), out, 0, in.Len(), reducecfg)
+	k_reducemaxabs_async(in.DevPtr(0), out, 0, in.Len(), maxReduceCfg(in.Len()))
 	return copyback(out)
 }
 
@@ -58,7 +58,7 @@ func MaxAbs(in *data.Slice) float32 {
 //	max_i sqrt( x[i]*x[i] + y[i]*y[i] + z[i]*z[i] )
 func MaxVecNorm(v *data.Slice) float64 {
 	out := reduceBuf(0)
-	k_reducemaxvecnorm2_async(v.DevPtr(0), v.DevPtr(1), v.DevPtr(2), out, 0, v.Len(), reducecfg)
+	k_reducemaxvecnorm2_async(v.DevPtr(0), v.DevPtr(1), v.DevPtr(2), out, 0, v.Len(), maxReduceCfg(v.Len()))
 	return math.Sqrt(float64(copyback(out)))
 }
 
@@ -71,7 +71,7 @@ func MaxVecDiff(x, y *data.Slice) float64 {
 	out := reduceBuf(0)
 	k_reducemaxvecdiff2_async(x.DevPtr(0), x.DevPtr(1), x.DevPtr(2),
 		y.DevPtr(0), y.DevPtr(1), y.DevPtr(2),
-		out, 0, x.Len(), reducecfg)
+		out, 0, x.Len(), maxReduceCfg(x.Len()))
 	return math.Sqrt(float64(copyback(out)))
 }
 
@@ -146,5 +146,24 @@ func initReduceBuf() {
 	}
 }
 
-// launch configuration for reduce kernels
+// launch configuration for reduce kernels (Sum/Dot keep the original 8-group
+// layout and bit-compatible accumulation order).
 var reducecfg = &config{Grid: Dim3{X: 8, Y: 1, Z: 1}, Block: Dim3{X: REDUCE_BLOCKSIZE, Y: 1, Z: 1}}
+
+// maxReduceCfg picks a larger workgroup count for the order-independent
+// max-style reductions. The original 8 groups come from CUDA's "8 SM" guess;
+// on 40-CU integrated GPUs it leaves the GPU mostly idle while each thread
+// grid-strides thousands of elements. Target ~16 elements/thread, bounded to
+// [8, 512] groups so the final atomic-max combine stays cheap.
+func maxReduceCfg(n int) *config {
+	const elemsPerThread = 16
+	const maxGroups = 512
+	g := (n + REDUCE_BLOCKSIZE*elemsPerThread - 1) / (REDUCE_BLOCKSIZE * elemsPerThread)
+	if g < 8 {
+		g = 8
+	}
+	if g > maxGroups {
+		g = maxGroups
+	}
+	return &config{Grid: Dim3{X: g, Y: 1, Z: 1}, Block: Dim3{X: REDUCE_BLOCKSIZE, Y: 1, Z: 1}}
+}

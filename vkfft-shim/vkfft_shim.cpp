@@ -22,7 +22,12 @@ struct VkfftShimPlan {
     VkQueue queue;
     VkCommandPool commandPool;
     VkFence fence;
-    VkBuffer buffer;
+    // Two handle slots: VkFFT detects a changed buffer by comparing the
+    // *pointer* of launchParams->buffer against configuration.buffer, not the
+    // handle value. Alternating slots when the handle changes forces VkFFT to
+    // update its descriptor sets for the new buffer.
+    VkBuffer bufferSlots[2];
+    int curSlot;
     uint64_t bufferSize;
     std::string err;
 };
@@ -79,7 +84,9 @@ extern "C" int vkfft_shim_create(void* instance, void* physicalDevice, void* dev
     p->queue = *static_cast<VkQueue*>(queue);
     p->commandPool = *static_cast<VkCommandPool*>(commandPool);
     p->fence = *static_cast<VkFence*>(fence);
-    p->buffer = *static_cast<VkBuffer*>(buffer);
+    p->bufferSlots[0] = *static_cast<VkBuffer*>(buffer);
+    p->bufferSlots[1] = p->bufferSlots[0];
+    p->curSlot = 0;
     p->bufferSize = bufferBytes;
 
     config.FFTdim = dim;
@@ -91,7 +98,7 @@ extern "C" int vkfft_shim_create(void* instance, void* physicalDevice, void* dev
     config.queue = &p->queue;
     config.commandPool = &p->commandPool;
     config.fence = &p->fence;
-    config.buffer = &p->buffer;
+    config.buffer = &p->bufferSlots[0];
     // VkFFT treats bufferSize as IN/OUT and rejects a zero value outright:
     // it uses whatever the caller supplies rather than computing a need.
     config.bufferSize = &p->bufferSize;
@@ -148,15 +155,27 @@ extern "C" int vkfft_shim_create(void* instance, void* physicalDevice, void* dev
     return VKFFT_SUCCESS;
 }
 
+// Select the VkBuffer pointer to pass to VkFFTAppend, switching to the other
+// stable slot whenever the handle changes so VkFFT's pointer comparison sees
+// a new buffer and updates its descriptor sets.
+static VkBuffer* vkfft_select_buffer(VkfftShimPlan* plan, void* buffer) {
+    VkBuffer nb = *static_cast<VkBuffer*>(buffer);
+    if (plan->bufferSlots[plan->curSlot] != nb) {
+        plan->curSlot = 1 - plan->curSlot;
+        plan->bufferSlots[plan->curSlot] = nb;
+    }
+    return &plan->bufferSlots[plan->curSlot];
+}
+
 static int vkfft_record_impl(VkfftShimPlan* plan, void* buffer, int inverse,
                              VkCommandBuffer cmd) {
     if (!plan) return VKFFT_ERROR_PLAN_NOT_INITIALIZED;
-    plan->buffer = *static_cast<VkBuffer*>(buffer);
+    VkBuffer* bufp = vkfft_select_buffer(plan, buffer);
 
     VkFFTLaunchParams lp = VkFFTLaunchParams();
     std::memset(&lp, 0, sizeof(lp));
     lp.commandBuffer = &cmd;
-    lp.buffer = &plan->buffer;
+    lp.buffer = bufp;
 
     VkFFTResult res = VkFFTAppend(&plan->app, inverse ? 1 : 0, &lp);
     if (res != VKFFT_SUCCESS) {
@@ -180,7 +199,7 @@ extern "C" int vkfft_shim_record(VkfftShimPlan* plan, void* buffer, int inverse,
 extern "C" int vkfft_shim_run(VkfftShimPlan* plan, void* buffer, int inverse) {
     if (!plan) return VKFFT_ERROR_PLAN_NOT_INITIALIZED;
 
-    plan->buffer = *static_cast<VkBuffer*>(buffer);
+    VkBuffer* bufp = vkfft_select_buffer(plan, buffer);
 
     VkCommandBufferAllocateInfo cba = VkCommandBufferAllocateInfo();
     std::memset(&cba, 0, sizeof(cba));
@@ -210,7 +229,7 @@ extern "C" int vkfft_shim_run(VkfftShimPlan* plan, void* buffer, int inverse) {
     VkFFTLaunchParams lp = VkFFTLaunchParams();
     std::memset(&lp, 0, sizeof(lp));
     lp.commandBuffer = &cmd;
-    lp.buffer = &plan->buffer;
+    lp.buffer = bufp;
 
     VkFFTResult res = VkFFTAppend(&plan->app, inverse ? 1 : 0, &lp);
     if (res != VKFFT_SUCCESS) {

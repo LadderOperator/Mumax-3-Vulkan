@@ -1,0 +1,31 @@
+// vkunpadout.comp — extract the real-space input box directly out of the
+// H(X)-padded VkFFT output buffer, skipping the intermediate packed full-size
+// buffer. Replaces vkunpad + copyunpad for the Vulkan demag inverse FFT.
+//
+// dst packed: dst[(z*Sy + y)*Sx + x]   (total Sx*Sy*Sz floats)
+// src padded: src[(z*Dy + y)*Hs + x]
+// Push constants (20 bytes): Hs,Dy,Sx,Sy,Sz (int).
+#version 450
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer BufDst { float dst[]; };
+layout(set = 0, binding = 1, std430) buffer BufSrc { float src[]; };
+
+layout(push_constant) uniform PC {
+    int Hs;
+    int Dy;
+    int Sx;
+    int Sy;
+    int Sz;
+} pc;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uint Sx = uint(pc.Sx), Sy = uint(pc.Sy), Sz = uint(pc.Sz);
+    if (i >= Sx * Sy * Sz) return;
+
+    uint x = i % Sx;
+    uint y = (i / Sx) % Sy;
+    uint z = i / (Sx * Sy);
+    dst[i] = src[(z * uint(pc.Dy) + y) * uint(pc.Hs) + x];
+}
