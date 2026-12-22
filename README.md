@@ -133,9 +133,23 @@ Same-host CUDA sweep data: `bench/rtx2060-cuda-same-host.txt`.
   CUDA, analytics or known benchmarks before publishing conclusions.
 - **No warranty.** Provided "as is" under GNU GPL v3 (see [LICENSE](LICENSE)), without
   warranty of any kind. Verify your outputs.
-- **Credits / porting disclosure.** CUDA→Vulkan migration: done with a locally deployed
-  **Qwen4-35B-A3B** model assisting. Deep optimization (command batching, descriptor
-  caching, VkFFT batching, host-memory peak reduction, plan A/B FFT): **DeepSeek-flash-v4.1-1214** assisting.
+
+## AI usage disclosure
+
+Parts of this fork were developed with the assistance of AI coding models. The maintainer
+directed the work, reviewed and tested the changes, and takes responsibility for the final
+code and benchmark data.
+
+- **CUDA → Vulkan migration:** carried out with the assistance of a locally deployed
+  **Qwen4-35B-A3B** language model.
+- **Deep performance optimization:** command submission batching, descriptor caching,
+  VkFFT batching, host-memory peak reduction, and the plan-A/B FFT changes were developed
+  with the assistance of **DeepSeek-flash-v4.1-1214**.
+- **Documentation and benchmark updates:** the README, benchmark leaderboard, and scaling
+  charts were revised with AI assistance using the measured data in `bench/`.
+
+AI systems are not authors or copyright holders. All code and results remain subject to
+the limitations above and should be verified independently.
 
 ## Building
 
