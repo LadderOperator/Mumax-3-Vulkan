@@ -47,8 +47,8 @@ staging copy) at runtime.
 
 ## Download
 
-- **Release page**: [v3.12-vulkan (EXPERIMENTAL)](https://git.nju.edu.cn/ldm/mumax-3-vulkan/-/releases/v3.12-vulkan)
-- **Windows binary** (`mumax3.exe` + `vulkan-1.dll`): [mumax3.12_windows_vulkan.zip](https://git.nju.edu.cn/uploads/d368791fc6eb96b5908adeec50efec6b/mumax3.12_windows_vulkan.zip)
+- **Release page**: [v3.12-vulkan (EXPERIMENTAL)](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/tag/v3.12-vulkan)
+- **Windows binary** (`mumax3.exe` + `vulkan-1.dll`): [mumax3.12_windows_vulkan.zip](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/download/v3.12-vulkan/mumax3.12_windows_vulkan.zip)
 
 Linux builds from source for now; see [Building](#building).
 
