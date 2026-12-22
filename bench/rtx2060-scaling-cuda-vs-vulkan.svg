@@ -11,19 +11,23 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
 <rect width="900" height="590" fill="#ffffff"/>
 <text x="90" y="28" class="title">RTX 2060: CUDA vs Vulkan staged across grid sizes</text>
 <text x="90" y="48" class="subtitle">Same host, bench/bench.mx3, Heun solver · cells·evals/s (log scale)</text>
-<line x1="90" y1="72" x2="118" y2="72" stroke="#1f77b4" stroke-width="2.5"/><circle cx="104" cy="72" r="4.2" fill="#fff" stroke="#1f77b4" stroke-width="2"/>
-<text x="126" y="76" class="legend">CUDA (same host)</text>
-<line x1="310" y1="72" x2="338" y2="72" stroke="#d62728" stroke-width="2.5"/><rect x="320" y="68" width="8" height="8" fill="#fff" stroke="#d62728" stroke-width="2"/>
-<text x="346" y="76" class="legend">Vulkan staged</text>
-<line x1="90" y1="442.0" x2="860" y2="442.0" class="grid"/>
-<text x="80" y="446.0" text-anchor="end" class="tick">1M</text>
-<line x1="90" y1="306.0" x2="860" y2="306.0" class="grid"/>
-<text x="80" y="310.0" text-anchor="end" class="tick">10M</text>
-<line x1="90" y1="170.0" x2="860" y2="170.0" class="grid"/>
-<text x="80" y="174.0" text-anchor="end" class="tick">100M</text>
-<line x1="90" y1="102" x2="90" y2="510" class="axis"/>
+<line x1="90" y1="78" x2="118" y2="78" stroke="#1f77b4" stroke-width="2.5"/>
+<circle cx="104" cy="78" r="4.2" fill="#fff" stroke="#1f77b4" stroke-width="2"/>
+<text x="126" y="82" class="legend">CUDA (same host)</text>
+<line x1="262" y1="78" x2="290" y2="78" stroke="#d62728" stroke-width="2.5"/>
+<rect x="272" y="74" width="8" height="8" fill="#fff" stroke="#d62728" stroke-width="2"/>
+<text x="298" y="82" class="legend">Vulkan staged</text>
+<line x1="90" y1="510.0" x2="860" y2="510.0" class="grid"/>
+<text x="80" y="514.0" text-anchor="end" class="tick">1M</text>
+<line x1="90" y1="376.7" x2="860" y2="376.7" class="grid"/>
+<text x="80" y="380.7" text-anchor="end" class="tick">10M</text>
+<line x1="90" y1="243.3" x2="860" y2="243.3" class="grid"/>
+<text x="80" y="247.3" text-anchor="end" class="tick">100M</text>
+<line x1="90" y1="110.0" x2="860" y2="110.0" class="grid"/>
+<text x="80" y="114.0" text-anchor="end" class="tick">1G</text>
+<line x1="90" y1="110" x2="90" y2="510" class="axis"/>
 <line x1="90" y1="510" x2="860" y2="510" class="axis"/>
-<text x="22" y="306.0" transform="rotate(-90 22 306.0)" text-anchor="middle" class="tick">throughput (cells·evals/s)</text>
+<text x="24" y="310.0" transform="rotate(-90 24 310.0)" text-anchor="middle" class="tick">throughput (cells·evals/s)</text>
 <line x1="90.0" y1="510" x2="90.0" y2="515" class="axis"/>
 <text x="90.0" y="531" text-anchor="middle" class="tick">32²</text>
 <line x1="186.2" y1="510" x2="186.2" y2="515" class="axis"/>
@@ -42,25 +46,25 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
 <text x="763.8" y="531" text-anchor="middle" class="tick">4096²</text>
 <line x1="860.0" y1="510" x2="860.0" y2="515" class="axis"/>
 <text x="860.0" y="531" text-anchor="middle" class="tick">8192²</text>
-<text x="475.0" y="568" text-anchor="middle" class="tick">FFT grid size (Nx × Ny × 1)</text>
-<polyline fill="none" stroke="#1f77b4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,358.1 186.2,285.1 282.5,200.6 378.8,133.6 475.0,111.5 571.2,110.6 667.5,112.7 763.8,113.2 860.0,114.7"/>
-<circle cx="90.0" cy="358.1" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA, 32²: 4.136e+06</title></circle>
-<circle cx="186.2" cy="285.1" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA, 64²: 1.424e+07</title></circle>
-<circle cx="282.5" cy="200.6" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA, 128²: 5.957e+07</title></circle>
-<circle cx="378.8" cy="133.6" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA, 256²: 1.852e+08</title></circle>
-<circle cx="475.0" cy="111.5" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA, 512²: 2.692e+08</title></circle>
-<circle cx="571.2" cy="110.6" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA, 1024²: 2.733e+08</title></circle>
-<circle cx="667.5" cy="112.7" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA, 2048²: 2.640e+08</title></circle>
-<circle cx="763.8" cy="113.2" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA, 4096²: 2.615e+08</title></circle>
-<circle cx="860.0" cy="114.7" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA, 8192²: 2.548e+08</title></circle>
-<polyline fill="none" stroke="#d62728" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,456.0 186.2,359.9 282.5,277.3 378.8,208.9 475.0,162.7 571.2,142.7 667.5,134.6 763.8,141.5 860.0,189.7"/>
-<rect x="86.0" y="452.0" width="8" height="8" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 32²: 7.896e+05</title></rect>
-<rect x="182.2" y="355.9" width="8" height="8" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 64²: 4.014e+06</title></rect>
-<rect x="278.5" y="273.3" width="8" height="8" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 128²: 1.625e+07</title></rect>
-<rect x="374.8" y="204.9" width="8" height="8" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 256²: 5.174e+07</title></rect>
-<rect x="471.0" y="158.7" width="8" height="8" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 512²: 1.131e+08</title></rect>
-<rect x="567.2" y="138.7" width="8" height="8" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 1024²: 1.587e+08</title></rect>
-<rect x="663.5" y="130.6" width="8" height="8" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 2048²: 1.820e+08</title></rect>
-<rect x="759.8" y="137.5" width="8" height="8" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 4096²: 1.621e+08</title></rect>
-<rect x="856.0" y="185.7" width="8" height="8" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 8192²: 7.164e+07</title></rect>
+<text x="475.0" y="572" text-anchor="middle" class="tick">FFT grid size (Nx × Ny × 1)</text>
+<polyline fill="none" stroke="#1f77b4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,427.9 186.2,349.7 282.5,267.7 378.8,202.3 475.0,182.6 571.2,181.5 667.5,183.3 763.8,183.7 860.0,188.9"/>
+<circle cx="90.0" cy="427.9" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA (same host), 32²: 4.128e6</title></circle>
+<circle cx="186.2" cy="349.7" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA (same host), 64²: 1.594e7</title></circle>
+<circle cx="282.5" cy="267.7" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA (same host), 128²: 6.569e7</title></circle>
+<circle cx="378.8" cy="202.3" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA (same host), 256²: 2.030e8</title></circle>
+<circle cx="475.0" cy="182.6" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA (same host), 512²: 2.854e8</title></circle>
+<circle cx="571.2" cy="181.5" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA (same host), 1024²: 2.909e8</title></circle>
+<circle cx="667.5" cy="183.3" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA (same host), 2048²: 2.819e8</title></circle>
+<circle cx="763.8" cy="183.7" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA (same host), 4096²: 2.800e8</title></circle>
+<circle cx="860.0" cy="188.9" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>CUDA (same host), 8192²: 2.561e8</title></circle>
+<polyline fill="none" stroke="#d62728" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,433.8 186.2,361.4 282.5,284.7 378.8,232.2 475.0,216.2 571.2,208.3 667.5,204.6 763.8,211.8 860.0,241.2"/>
+<rect x="85.8" y="429.6" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 32²: 3.730e6</title></rect>
+<rect x="182.1" y="357.2" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 64²: 1.301e7</title></rect>
+<rect x="278.3" y="280.5" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 128²: 4.894e7</title></rect>
+<rect x="374.6" y="228.0" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 256²: 1.212e8</title></rect>
+<rect x="470.8" y="212.0" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 512²: 1.597e8</title></rect>
+<rect x="567.0" y="204.1" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 1024²: 1.830e8</title></rect>
+<rect x="663.3" y="200.4" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 2048²: 1.952e8</title></rect>
+<rect x="759.5" y="207.6" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 4096²: 1.723e8</title></rect>
+<rect x="855.8" y="237.0" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>Vulkan staged, 8192²: 1.037e8</title></rect>
 </svg>

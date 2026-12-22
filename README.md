@@ -58,48 +58,60 @@ Linux builds are currently built from source (see [Building](#building)).
 
 ## Status
 
-- Passes the mumax³ self-verifying script suite: **171 / 176** scripts PASS.
-  The remaining 5 are documented as *inherent* cross-backend cases — 4 sit at the
-  float32/RNG tolerance boundary when compared against CUDA-derived reference values, and
-  1 (`relax-stress.mx3`) is a deliberately heavy stress test — not correctness defects.
-- Validated on an AMD Ryzen AI Max+ / Radeon 8060S APU (integrated GPU, unified memory,
-  Linux/RADV). The staged (discrete-GPU) memory path is validated by policy override.
+- Passes the mumax³ self-verifying script suite: **173 / 177** `.mx3` scripts PASS,
+  plus **5 / 5** `.go` tests (`antenna`, `custom_anisotropy`, `shifted`,
+  `standardproblem4`, `thermometer`). The remaining 4 are documented as *inherent*
+  cross-backend cases at the float32/RNG tolerance boundary when compared against
+  CUDA-derived reference values (`cubic_full`, `dmibulksymm1D`, `repeat`,
+  `rk4temperature`) — not correctness defects.
+- Validated on Windows with an NVIDIA RTX 2060 (discrete GPU, staged memory path) and an
+  Intel UHD Graphics 730 (integrated GPU, unified/mapped path), and on Linux with an AMD
+  Ryzen AI Max+ / Radeon 8060S APU (integrated GPU, unified memory, RADV).
 **Benchmark position** (`bench/bench.mx3`, Heun, 2048×2048):
 
 | Rank | Device | Throughput (cells·evals/s) |
 |---:|---|---:|
-| 40 | GTX 1080 | 1.897e8 |
-| **41** | **RTX 2060 (Vulkan)** | **1.820e8** |
+| 37 | GTX 980 Ti | 1.996e8 |
+| **39** | **RTX 2060 (Vulkan)** | **1.952e8** |
+| 40 | Tesla T4 | 1.904e8 |
+| 41 | GTX 1080 | 1.897e8 |
 | 42 | GTX 1070 | 1.703e8 |
 | 44 | Quadro M5000 | 1.421e8 |
 | **45** | **Radeon 8060S (Vulkan APU)** | **1.372e8** |
 | 46 | GTX 980 | 1.322e8 |
 | 54 | Intel Arc 140T (Vulkan APU) | 5.972e7 |
 | 55 | GTX 860M | 5.528e7 |
+| 58 | 940MX | 2.658e7 |
+| **59** | **Intel UHD Graphics 730 (Vulkan APU)** | **2.070e7** |
 
 Sorted fastest-first (rank #1 = highest throughput). The Vulkan entries place at
-about **41st / 58** (RTX 2060, discrete GPU with `MUMAX3_VK_POLICY=staged`, GTX 1080 /
-GTX 1070 level), **45th / 58** (Radeon 8060S, GTX 980 / Quadro M5000 level) and
-**54th / 58** (Intel Arc 140T, GTX 860M / GTX 1050 mobile level) in `bench/gpus.txt`.
-The RTX 2060 Vulkan run also completes the 8192×8192 tier (7.16e7 cells·evals/s,
-~11.96 GiB peak VRAM). This is a cross-vendor, cross-backend reference, not a strict
-CUDA comparison.
+about **39th / 59** (RTX 2060, discrete GPU with `MUMAX3_VK_POLICY=staged`, GTX 1080 /
+GTX 1070 level), **45th / 59** (Radeon 8060S, GTX 980 / Quadro M5000 level),
+**54th / 59** (Intel Arc 140T, GTX 860M / GTX 1050 mobile level) and
+**59th / 59** (Intel UHD Graphics 730, integrated GPU, mapped unified memory) in
+`bench/gpus.txt`. The RTX 2060 Vulkan run also completes the 8192×8192 tier
+(1.037e8 cells·evals/s, ~11.6 GiB peak VRAM). This is a cross-vendor, cross-backend
+reference, not a strict CUDA comparison.
 
-**Vulkan devices and CUDA comparison** (`bench/bench.mx3`):
+**Vulkan scaling and CUDA comparison** (`bench/bench.mx3`):
 
-All Vulkan devices currently in `bench/gpus.txt` at 2048×2048:
+Vulkan throughput across grid sizes for all Vulkan devices with full sweeps in
+`bench/gpus/` (RTX 2060 staged, Intel UHD Graphics 730 APU mapped, Intel Arc 140T APU):
 
-![Vulkan devices benchmark](bench/vulkan-gpus-2048.svg)
+![Vulkan devices grid scaling](bench/vulkan-scaling.svg)
 
-At 2048×2048, the RTX 2060 Vulkan staged entry (1.820e8) retains **63.9%** of the CUDA
-RTX 2060 reference in `bench/gpus.txt` (2.847e8, 36.1% lower). Across the full grid-size
-sweep on the same host (RTX 2060 12 GB; same-host CUDA 2.640e8 at 2048×2048, used to
-isolate backend differences from SKU/clock/run-condition variation):
+At 2048×2048, the RTX 2060 Vulkan staged entry (1.952e8) reaches **68.6%** of the CUDA
+RTX 2060 reference in `bench/gpus.txt` (2.847e8) and **69.2%** of the same-host CUDA run
+(2.819e8, used to isolate backend differences from SKU/clock/run-condition variation):
 
 ![RTX 2060 CUDA vs Vulkan grid scaling](bench/rtx2060-scaling-cuda-vs-vulkan.svg)
 
-At 8192×8192 the 12 GB card is close to its VRAM limit and Vulkan drops to 28.1% of
-same-host CUDA throughput.
+The optimized Vulkan backend is close to CUDA on small grids (about **90%** at 32×32)
+and falls off on larger grids: at 8192×8192 Vulkan (1.037e8) is **40.5%** of same-host
+CUDA (2.561e8). The Intel UHD Graphics 730 integrated GPU reaches **2.070e7** at 2048×2048
+and **1.703e7** at 8192×8192 with unified mapped memory; the Intel Arc 140T reaches
+5.972e7 at 2048×2048. Radeon 8060S has only a 2048×2048 reference point (1.372e8) in the
+leaderboard. Same-host CUDA sweep data is in `bench/rtx2060-cuda-same-host.txt`.
 
 ## Disclaimer and limitations
 
@@ -121,8 +133,11 @@ same-host CUDA throughput.
   GPL v3 (see [LICENSE](LICENSE)), without warranty of any kind, including merchantability
   or fitness for a particular purpose. Always verify outputs yourself.
   **Use at your own risk.**
-- **Porting disclosure.** The CUDA→Vulkan migration was carried out with the assistance of a
-  locally deployed **Qwen4-35B-A3B** language model.
+- **Credits / porting disclosure.**
+  - CUDA→Vulkan migration: carried out with the assistance of a locally deployed
+    **Qwen4-35B-A3B** language model.
+  - Deep performance optimization (command submission batching, descriptor caching,
+    VkFFT batching, host-memory peak reduction): **DeepSeek-flash-v4.1-1210**.
 
 ## Building
 
