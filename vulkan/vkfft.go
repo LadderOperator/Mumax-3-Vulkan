@@ -112,6 +112,10 @@ func (d *Device) NewFFTPlan(sizes []int, performR2C, normalize bool, buffer *Buf
 		return nil, errors.New("FFT plan needs an allocated buffer")
 	}
 
+	// initializeVkFFT() submits its own LUT-upload commands; drain any open
+	// batch first so queue/command-pool state is clean.
+	d.Sync()
+
 	var fence C.VkFence
 	var fci C.VkFenceCreateInfo
 	fci.sType = C.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
@@ -160,10 +164,14 @@ func b2i(b bool) C.int {
 
 // Run executes the plan forward (inverse=false) or inverse (inverse=true) on
 // the given buffer, in place. buf must hold at least BufferFloats floats.
-// Blocks until the GPU is idle.
+// Blocks until the GPU is idle. Kept for tests/diagnostic callers; the normal
+// path uses RunBuffer, which records into the shared compute batch.
 func (p *FFTPlan) Run(buf unsafe.Pointer, inverse bool) error {
 	if p == nil || p.plan == nil {
 		return errors.New("FFTPlan: not initialised")
+	}
+	if p.dev != nil {
+		p.dev.Sync()
 	}
 	if r := C.vkfft_shim_run(p.plan, buf, b2i(inverse)); r != 0 {
 		return fmt.Errorf("vkfft_shim_run: %s (code %d)", shimLastError(p.plan), int32(r))
@@ -171,24 +179,43 @@ func (p *FFTPlan) Run(buf unsafe.Pointer, inverse bool) error {
 	return nil
 }
 
-// RunBuffer runs the plan in place on a Vulkan buffer. The shim expects a
-// pointer to a VkBuffer, so the handle is copied into a C slot (pointing
-// straight at the Go field would hand cgo a Go pointer whose target holds a
-// handle — same rule as the descriptor/copy bugs).
+// RunBuffer records the plan in place on a Vulkan buffer into the device's
+// open compute-command batch. Ordering with surrounding kernels/copies is
+// guaranteed by the single queue and the shared command buffer; the host
+// observes results after Sync()/cuda.Sync()/host copies as usual.
 func (p *FFTPlan) RunBuffer(b *Buffer, inverse bool) error {
+	if p == nil || p.plan == nil {
+		return errors.New("FFTPlan: not initialised")
+	}
 	if b == nil {
 		return errors.New("FFTPlan: nil buffer")
 	}
-	slot := zalloc(sizeof[C.VkBuffer]())
-	defer C.free(slot)
-	*(*C.VkBuffer)(slot) = b.handle
-	return p.Run(slot, inverse)
+	d := p.dev
+	d.ringMu.Lock()
+	slot, _, err := d.beginBatchLocked()
+	if err != nil {
+		d.ringMu.Unlock()
+		return err
+	}
+	*(*C.VkBuffer)(d.fftBufSlot) = b.handle
+	cmdPtr := unsafe.Add(d.cmdHandles, uintptr(slot)*uintptr(sizeof[C.VkCommandBuffer]()))
+	r := C.vkfft_shim_record(p.plan, d.fftBufSlot, b2i(inverse), cmdPtr)
+	if r != 0 {
+		d.ringMu.Unlock()
+		return fmt.Errorf("vkfft_shim_record: %s (code %d)", shimLastError(p.plan), int32(r))
+	}
+	err = d.finishOpLocked(slot)
+	d.ringMu.Unlock()
+	return err
 }
 
 // Close destroys the plan and its fence.
 func (p *FFTPlan) Close() {
 	if p == nil || p.plan == nil {
 		return
+	}
+	if p.dev != nil {
+		p.dev.Sync()
 	}
 	C.vkfft_shim_destroy(p.plan)
 	p.plan = nil

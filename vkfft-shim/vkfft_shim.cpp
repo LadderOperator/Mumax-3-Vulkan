@@ -148,6 +148,35 @@ extern "C" int vkfft_shim_create(void* instance, void* physicalDevice, void* dev
     return VKFFT_SUCCESS;
 }
 
+static int vkfft_record_impl(VkfftShimPlan* plan, void* buffer, int inverse,
+                             VkCommandBuffer cmd) {
+    if (!plan) return VKFFT_ERROR_PLAN_NOT_INITIALIZED;
+    plan->buffer = *static_cast<VkBuffer*>(buffer);
+
+    VkFFTLaunchParams lp = VkFFTLaunchParams();
+    std::memset(&lp, 0, sizeof(lp));
+    lp.commandBuffer = &cmd;
+    lp.buffer = &plan->buffer;
+
+    VkFFTResult res = VkFFTAppend(&plan->app, inverse ? 1 : 0, &lp);
+    if (res != VKFFT_SUCCESS) {
+        plan->err = getVkFFTErrorString(res);
+        return (int)res;
+    }
+    return VKFFT_SUCCESS;
+}
+
+extern "C" int vkfft_shim_record(VkfftShimPlan* plan, void* buffer, int inverse,
+                              void* commandBuffer) {
+    if (!plan) return VKFFT_ERROR_PLAN_NOT_INITIALIZED;
+    if (!commandBuffer) {
+        plan->err = "vkfft_shim_record: null command buffer";
+        return VKFFT_ERROR_FAILED_TO_BEGIN_COMMAND_BUFFER;
+    }
+    VkCommandBuffer cmd = *static_cast<VkCommandBuffer*>(commandBuffer);
+    return vkfft_record_impl(plan, buffer, inverse, cmd);
+}
+
 extern "C" int vkfft_shim_run(VkfftShimPlan* plan, void* buffer, int inverse) {
     if (!plan) return VKFFT_ERROR_PLAN_NOT_INITIALIZED;
 

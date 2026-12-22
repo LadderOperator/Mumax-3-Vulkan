@@ -459,6 +459,7 @@ func (m *MemPool) destroyEntry(e *poolEntry) {
 	}
 	C.vkDestroyBuffer(d, e.buf.handle, nil)
 	C.vkFreeMemory(d, e.buf.mem, nil)
+	m.dev.invalidateBindCache()
 }
 
 // HtoD copies host bytes into a token.
@@ -573,6 +574,14 @@ func (m *MemPool) transfer(tok unsafe.Pointer, data []byte, toDevice bool) error
 	}
 	dbuf := e.buf
 
+	// HtoD still uses a standalone copy command buffer with an immediate
+	// wait, so flush any pending batch first to keep queue order. DtoH
+	// instead records its copy into the open batch and Syncs once, so prior
+	// kernels and the readback share a single submit/wait.
+	if toDevice {
+		m.dev.syncIfPending()
+	}
+
 	for off := 0; off < len(data); off += stageChunk {
 		ch := data[off:]
 		if len(ch) > stageChunk {
@@ -594,19 +603,38 @@ func (m *MemPool) transfer(tok unsafe.Pointer, data []byte, toDevice bool) error
 		// the block does not start at offset 0 -- desynchronising the host copy
 		// from the GPU copy (copyBuffer uses BufferOf(stok), i.e. the block).
 		stage := unsafe.Slice((*byte)(sbuf), len(ch))
+
 		if toDevice {
 			copy(stage, ch)
+			err = m.copyBuffer(dbuf, rel+uint64(off), sbuf, len(ch), true)
+			m.stage.Free(sbuf)
+			if err != nil {
+				return err
+			}
+			continue
 		}
 
-		err = m.copyBuffer(dbuf, rel+uint64(off), sbuf, len(ch), toDevice)
-		m.stage.Free(sbuf)
+		dstView, err := m.stage.BufferOf(sbuf)
 		if err != nil {
+			m.stage.Free(sbuf)
 			return err
 		}
-
-		if !toDevice {
-			copy(data[off:off+len(ch)], stage)
+		srcView := &Buffer{
+			handle:     dbuf.handle,
+			mem:        dbuf.mem,
+			offset:     dbuf.offset,
+			descOff:    dbuf.descOff + rel + uint64(off),
+			size:       uint64(len(ch)),
+			dev:        m.dev,
+			arenaOwned: true,
 		}
+		if err := m.dev.CopyBufferAsync(dstView, srcView, uint64(len(ch))); err != nil {
+			m.stage.Free(sbuf)
+			return err
+		}
+		m.dev.Sync()
+		copy(data[off:off+len(ch)], stage)
+		m.stage.Free(sbuf)
 	}
 	return nil
 }

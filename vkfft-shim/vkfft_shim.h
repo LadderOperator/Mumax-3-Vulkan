@@ -74,6 +74,12 @@ int  vkfft_shim_create(void* instance, void* physicalDevice, void* device,
  * Blocks until the GPU is idle. Returns 0 on success. */
 int vkfft_shim_run(VkfftShimPlan* plan, void* buffer, int inverse);
 
+/* Record the plan's commands into an already-open Vulkan command buffer
+ * (`commandBuffer` points to a VkCommandBuffer handle). Does not begin, end,
+ * submit or wait; the caller batches it with other work on the same queue. */
+int vkfft_shim_record(VkfftShimPlan* plan, void* buffer, int inverse,
+                      void* commandBuffer);
+
 /* Destroy a plan. Safe to call with NULL. */
 void vkfft_shim_destroy(VkfftShimPlan* plan);
 

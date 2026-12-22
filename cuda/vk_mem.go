@@ -13,6 +13,7 @@ import (
 	"github.com/mumax/3/data"
 	"github.com/mumax/3/timer"
 	"github.com/mumax/3/util"
+	"github.com/mumax/3/vulkan"
 )
 
 const sizeofFloat32 = 4 // cu.SIZEOF_FLOAT32
@@ -69,14 +70,16 @@ func memFreeHost(ptr unsafe.Pointer) {
 }
 
 func MemCpyDtoH(dst, src unsafe.Pointer, bytes int64) {
-	Sync() // sync previous kernels: the read must see their results
 	timer.Start("memcpyDtoH")
+	if vkPool.Policy() == vulkan.PolicyMapped {
+		// Direct host read of unified memory: wait for prior kernels first.
+		Sync()
+	}
+	// Staged DtoH records its copy into the open batch and Syncs once, so
+	// the prior kernels and the readback share one submit/wait.
 	if err := vkPool.DtoH(unsafe.Slice((*byte)(dst), int(bytes)), src); err != nil {
 		panic(err)
 	}
-	// No trailing Sync: both pool policies complete the copy before
-	// returning (mapped = memcpy; staged = vkCmdCopyBuffer with an internal
-	// queue drain), so there is nothing left to wait for.
 	timer.Stop("memcpyDtoH")
 }
 

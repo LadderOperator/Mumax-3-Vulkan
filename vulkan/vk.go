@@ -55,27 +55,35 @@ type Device struct {
 	// which reducesum/reducedot need for float atomicAdd.
 	hasAtomicFloat bool
 
-	// --- pipelined-dispatch ring (see dispatch.go) ---
-	// Dispatches are submitted asynchronously and tracked by a ring of
-	// command buffers + fences; a slot is only reused after its fence has
-	// signalled. This removes the per-dispatch command-buffer/descriptor
-	// allocation and the per-dispatch vkQueueWaitIdle that used to drain the
-	// GPU after every kernel.
+	// --- batched-dispatch ring (see dispatch.go) ---
+	// Commands are appended to one open command buffer and submitted once
+	// per Sync() (or when a batch fills up). The ring of command buffers +
+	// fences lets the host record the next batch while a previous one is in
+	// flight; a slot is only reused after its fence has signalled.
 	ringN     int
 	ringIdx   int
 	ringCmds  []C.VkCommandBuffer
 	ringFence []C.VkFence
 	ringPend  []bool
 	ringMu    sync.Mutex
+	batchOpen bool
+	batchSlot int
+	batchOps  int
 
 	// C-memory slots shared by every submission (cgo pointer rule: structs
 	// that carry pointer members live in C memory). cmdHandles[i] holds the
 	// ring command buffer of slot i; submitInfo[i] is a pre-built
 	// VkSubmitInfo referencing it; waitSlot is a scratch fence handle for
-	// vkWaitForFences/vkResetFences.
+	// vkWaitForFences/vkResetFences; fftBufSlot is a scratch VkBuffer handle
+	// passed to the VkFFT shim during batched recording.
 	cmdHandles unsafe.Pointer
 	submitInfo unsafe.Pointer
 	waitSlot   unsafe.Pointer
+	fftBufSlot unsafe.Pointer
+
+	// bindEpoch is bumped whenever a VkBuffer is actually destroyed, so
+	// programs invalidate cached descriptor sets that reference it.
+	bindEpoch uint64
 }
 
 // ringSize is the number of in-flight dispatch slots. A burst longer than
@@ -301,6 +309,10 @@ func (d *Device) initRing(n int) error {
 			unsafe.Add(d.cmdHandles, uintptr(i)*uintptr(sizeof[C.VkCommandBuffer]())))
 	}
 	d.waitSlot = C.calloc(1, C.size_t(sizeof[C.VkFence]()))
+	d.fftBufSlot = C.calloc(1, C.size_t(sizeof[C.VkBuffer]()))
+	d.batchOpen = false
+	d.batchSlot = 0
+	d.batchOps = 0
 	return nil
 }
 
@@ -592,10 +604,13 @@ func (b *Buffer) Free() {
 	if b == nil || b.dev == nil {
 		return
 	}
+	// Make sure no recorded/submitted batch still references this buffer.
+	b.dev.Sync()
 	C.vkDestroyBuffer(b.dev.dev, b.handle, nil)
 	if !b.arenaOwned {
 		C.vkFreeMemory(b.dev.dev, b.mem, nil)
 	}
+	b.dev.invalidateBindCache()
 	b.dev = nil
 }
 
@@ -661,27 +676,62 @@ func (d *Device) Sync() {
 	}
 	syncTraceMu.Unlock()
 	timer.Start("vkSync")
-	C.vkQueueWaitIdle(d.queue)
 	d.ringMu.Lock()
-	for i := range d.ringFence {
-		*(*C.VkFence)(d.waitSlot) = d.ringFence[i]
-		C.vkResetFences(d.dev, 1, (*C.VkFence)(d.waitSlot))
-		d.ringPend[i] = false
+	if d.hasPendingWorkLocked() {
+		if err := d.flushBatchLocked(false); err != nil {
+			fmt.Fprintf(os.Stderr, "vulkan: Sync flush: %v\n", err)
+		}
+		C.vkQueueWaitIdle(d.queue)
+		for i := range d.ringFence {
+			*(*C.VkFence)(d.waitSlot) = d.ringFence[i]
+			C.vkResetFences(d.dev, 1, (*C.VkFence)(d.waitSlot))
+			d.ringPend[i] = false
+		}
+		d.ringIdx = 0
+		d.batchOpen = false
+		d.batchSlot = 0
+		d.batchOps = 0
 	}
-	d.ringIdx = 0
 	d.ringMu.Unlock()
 	timer.Stop("vkSync")
+}
+
+// hasPendingWorkLocked reports whether any batch is still open or in flight.
+func (d *Device) hasPendingWorkLocked() bool {
+	if d.batchOpen {
+		return true
+	}
+	for _, p := range d.ringPend {
+		if p {
+			return true
+		}
+	}
+	return false
+}
+
+// syncIfPending drains the device only if there is outstanding work.
+func (d *Device) syncIfPending() {
+	d.ringMu.Lock()
+	pend := d.hasPendingWorkLocked()
+	d.ringMu.Unlock()
+	if pend {
+		d.Sync()
+	}
 }
 
 // Destroy releases the logical device and instance.
 func (d *Device) Destroy() {
 	if d.dev != nil {
+		if d.queue != nil {
+			d.Sync()
+		}
 		for i := range d.ringFence {
 			C.vkDestroyFence(d.dev, d.ringFence[i], nil)
 		}
 		C.free(d.cmdHandles)
 		C.free(d.submitInfo)
 		C.free(d.waitSlot)
+		C.free(d.fftBufSlot)
 		C.vkDestroyCommandPool(d.dev, d.pool, nil)
 		C.vkDestroyDevice(d.dev, nil)
 	}

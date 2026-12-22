@@ -90,10 +90,13 @@ func reduceBuf(initVal float32) unsafe.Pointer {
 		initReduceBuf()
 	}
 	buf := <-reduceBuffers
+	// Queue the init on the GPU instead of a host->device copy: the host copy
+	// would need an extra sync/flush before the reduction kernel every call.
+	if err := vkPool.Fill(buf, 0, reduceBufSize()); err != nil {
+		panic(err)
+	}
 	bits := math.Float32bits(initVal)
-	pattern := make([]byte, reduceBufSize())
-	pattern[0], pattern[1], pattern[2], pattern[3] = byte(bits), byte(bits>>8), byte(bits>>16), byte(bits>>24)
-	if err := vkPool.HtoD(buf, pattern); err != nil {
+	if err := vkPool.Fill(buf, bits, sizeofFloat32); err != nil {
 		panic(err)
 	}
 	return buf
@@ -106,7 +109,7 @@ func reducePartials() unsafe.Pointer {
 		initReduceBuf()
 	}
 	buf := <-reduceBuffers
-	if err := vkPool.HtoD(buf, make([]byte, reduceBufSize())); err != nil {
+	if err := vkPool.Fill(buf, 0, reduceBufSize()); err != nil {
 		panic(err)
 	}
 	return buf
