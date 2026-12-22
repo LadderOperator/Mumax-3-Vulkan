@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="590" viewBox="0 0 900 590">
+<style>
+text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #24292f; }
+.title { font-size: 18px; font-weight: 600; }
+.subtitle { font-size: 12px; fill: #57606a; }
+.axis { stroke: #8c959f; stroke-width: 1; }
+.grid { stroke: #d8dee4; stroke-width: 1; stroke-dasharray: 3 4; }
+.tick { font-size: 11px; fill: #57606a; }
+.legend { font-size: 12px; }
+</style>
+<rect width="900" height="590" fill="#ffffff"/>
+<text x="90" y="28" class="title">CUDA vs Vulkan scaling: RTX 2060 and Radeon 8060S</text>
+<text x="90" y="48" class="subtitle">bench/bench.mx3, Heun solver · throughput in cells·evals/s (log scale)</text>
+<line x1="90.0" y1="74.0" x2="118.0" y2="74.0" stroke="#1f77b4" stroke-width="2.5"/>
+<circle cx="104.0" cy="74.0" r="4.2" fill="#fff" stroke="#1f77b4" stroke-width="2"></circle>
+<text x="126.0" y="78.0" class="legend">RTX 2060 CUDA (same host)</text>
+<line x1="320.0" y1="74.0" x2="348.0" y2="74.0" stroke="#d62728" stroke-width="2.5"/>
+<rect x="330.0" y="70.0" width="8.0" height="8.0" fill="#fff" stroke="#d62728" stroke-width="2"></rect>
+<text x="356.0" y="78.0" class="legend">RTX 2060 Vulkan staged</text>
+<line x1="90.0" y1="96.0" x2="118.0" y2="96.0" stroke="#9467bd" stroke-width="2.5"/>
+<path d="M 104.0 90.8 L 108.9 94.4 L 107.1 100.2 L 100.9 100.2 L 99.1 94.4 Z" fill="#fff" stroke="#9467bd" stroke-width="2"></path>
+<text x="126.0" y="100.0" class="legend">Radeon 8060S Vulkan mapped</text>
+<line x1="320.0" y1="96.0" x2="348.0" y2="96.0" stroke="#2ca02c" stroke-width="2.5"/>
+<path d="M 328.8 100.4 L 339.2 100.4 L 334.0 90.4 Z" fill="#fff" stroke="#2ca02c" stroke-width="2"></path>
+<text x="356.0" y="100.0" class="legend">Radeon 8060S Vulkan staged</text>
+<line x1="90" y1="510.0" x2="860" y2="510.0" class="grid"/>
+<text x="80" y="514.0" text-anchor="end" class="tick">1M</text>
+<line x1="90" y1="376.7" x2="860" y2="376.7" class="grid"/>
+<text x="80" y="380.7" text-anchor="end" class="tick">10M</text>
+<line x1="90" y1="243.3" x2="860" y2="243.3" class="grid"/>
+<text x="80" y="247.3" text-anchor="end" class="tick">100M</text>
+<line x1="90" y1="110.0" x2="860" y2="110.0" class="grid"/>
+<text x="80" y="114.0" text-anchor="end" class="tick">1G</text>
+<line x1="90" y1="110" x2="90" y2="510" class="axis"/>
+<line x1="90" y1="510" x2="860" y2="510" class="axis"/>
+<text x="24" y="310.0" transform="rotate(-90 24 310.0)" text-anchor="middle" class="tick">throughput (cells·evals/s)</text>
+<line x1="90.0" y1="510" x2="90.0" y2="515" class="axis"/>
+<text x="90.0" y="531" text-anchor="middle" class="tick">32²</text>
+<line x1="186.2" y1="510" x2="186.2" y2="515" class="axis"/>
+<text x="186.2" y="531" text-anchor="middle" class="tick">64²</text>
+<line x1="282.5" y1="510" x2="282.5" y2="515" class="axis"/>
+<text x="282.5" y="531" text-anchor="middle" class="tick">128²</text>
+<line x1="378.8" y1="510" x2="378.8" y2="515" class="axis"/>
+<text x="378.8" y="531" text-anchor="middle" class="tick">256²</text>
+<line x1="475.0" y1="510" x2="475.0" y2="515" class="axis"/>
+<text x="475.0" y="531" text-anchor="middle" class="tick">512²</text>
+<line x1="571.2" y1="510" x2="571.2" y2="515" class="axis"/>
+<text x="571.2" y="531" text-anchor="middle" class="tick">1024²</text>
+<line x1="667.5" y1="510" x2="667.5" y2="515" class="axis"/>
+<text x="667.5" y="531" text-anchor="middle" class="tick">2048²</text>
+<line x1="763.8" y1="510" x2="763.8" y2="515" class="axis"/>
+<text x="763.8" y="531" text-anchor="middle" class="tick">4096²</text>
+<line x1="860.0" y1="510" x2="860.0" y2="515" class="axis"/>
+<text x="860.0" y="531" text-anchor="middle" class="tick">8192²</text>
+<text x="475.0" y="572" text-anchor="middle" class="tick">FFT grid size (Nx × Ny × 1)</text>
+<polyline fill="none" stroke="#1f77b4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,427.9 186.2,349.7 282.5,267.7 378.8,202.3 475.0,182.6 571.2,181.5 667.5,183.3 763.8,183.7 860.0,188.9"/>
+<circle cx="90.0" cy="427.9" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>RTX 2060 CUDA (same host), 32²: 4.128e+06</title></circle>
+<circle cx="186.2" cy="349.7" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>RTX 2060 CUDA (same host), 64²: 1.594e+07</title></circle>
+<circle cx="282.5" cy="267.7" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>RTX 2060 CUDA (same host), 128²: 6.569e+07</title></circle>
+<circle cx="378.8" cy="202.3" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>RTX 2060 CUDA (same host), 256²: 2.030e+08</title></circle>
+<circle cx="475.0" cy="182.6" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>RTX 2060 CUDA (same host), 512²: 2.854e+08</title></circle>
+<circle cx="571.2" cy="181.5" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>RTX 2060 CUDA (same host), 1024²: 2.909e+08</title></circle>
+<circle cx="667.5" cy="183.3" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>RTX 2060 CUDA (same host), 2048²: 2.819e+08</title></circle>
+<circle cx="763.8" cy="183.7" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>RTX 2060 CUDA (same host), 4096²: 2.800e+08</title></circle>
+<circle cx="860.0" cy="188.9" r="4.2" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>RTX 2060 CUDA (same host), 8192²: 2.561e+08</title></circle>
+<polyline fill="none" stroke="#d62728" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,433.8 186.2,361.4 282.5,284.7 378.8,232.2 475.0,216.2 571.2,208.3 667.5,204.6 763.8,211.8 860.0,241.2"/>
+<rect x="85.8" y="429.6" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 Vulkan staged, 32²: 3.730e+06</title></rect>
+<rect x="182.1" y="357.2" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 Vulkan staged, 64²: 1.301e+07</title></rect>
+<rect x="278.3" y="280.5" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 Vulkan staged, 128²: 4.894e+07</title></rect>
+<rect x="374.6" y="228.0" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 Vulkan staged, 256²: 1.212e+08</title></rect>
+<rect x="470.8" y="212.0" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 Vulkan staged, 512²: 1.597e+08</title></rect>
+<rect x="567.0" y="204.1" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 Vulkan staged, 1024²: 1.830e+08</title></rect>
+<rect x="663.3" y="200.4" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 Vulkan staged, 2048²: 1.952e+08</title></rect>
+<rect x="759.5" y="207.6" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 Vulkan staged, 4096²: 1.723e+08</title></rect>
+<rect x="855.8" y="237.0" width="8.4" height="8.4" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 Vulkan staged, 8192²: 1.037e+08</title></rect>
+<polyline fill="none" stroke="#9467bd" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,410.4 186.2,333.9 282.5,259.5 378.8,205.4 475.0,189.1 571.2,194.6 667.5,224.5 763.8,223.0 860.0,236.4"/>
+<path d="M 90.0 405.2 L 94.9 408.7 L 93.1 414.6 L 86.9 414.6 L 85.1 408.7 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S Vulkan mapped, 32²: 5.589e+06</title></path>
+<path d="M 186.2 328.7 L 191.2 332.3 L 189.3 338.1 L 183.2 338.1 L 181.3 332.3 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S Vulkan mapped, 64²: 2.094e+07</title></path>
+<path d="M 282.5 254.3 L 287.4 257.9 L 285.6 263.7 L 279.4 263.7 L 277.6 257.9 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S Vulkan mapped, 128²: 7.559e+07</title></path>
+<path d="M 378.8 200.2 L 383.7 203.8 L 381.8 209.6 L 375.7 209.6 L 373.8 203.8 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S Vulkan mapped, 256²: 1.924e+08</title></path>
+<path d="M 475.0 183.9 L 479.9 187.5 L 478.1 193.3 L 471.9 193.3 L 470.1 187.5 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S Vulkan mapped, 512²: 2.552e+08</title></path>
+<path d="M 571.2 189.4 L 576.2 193.0 L 574.3 198.8 L 568.2 198.8 L 566.3 193.0 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S Vulkan mapped, 1024²: 2.319e+08</title></path>
+<path d="M 667.5 219.3 L 672.4 222.9 L 670.6 228.7 L 664.4 228.7 L 662.6 222.9 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S Vulkan mapped, 2048²: 1.384e+08</title></path>
+<path d="M 763.8 217.8 L 768.7 221.4 L 766.8 227.2 L 760.7 227.2 L 758.8 221.4 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S Vulkan mapped, 4096²: 1.421e+08</title></path>
+<path d="M 860.0 231.2 L 864.9 234.8 L 863.1 240.6 L 856.9 240.6 L 855.1 234.8 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S Vulkan mapped, 8192²: 1.127e+08</title></path>
+<polyline fill="none" stroke="#2ca02c" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,409.7 186.2,335.7 282.5,259.5 378.8,202.0 475.0,175.5 571.2,187.7 667.5,220.7 763.8,219.9 860.0,230.4"/>
+<path d="M 84.8 414.1 L 95.2 414.1 L 90.0 404.1 Z" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Radeon 8060S Vulkan staged, 32²: 5.649e+06</title></path>
+<path d="M 181.1 340.1 L 191.4 340.1 L 186.2 330.1 Z" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Radeon 8060S Vulkan staged, 64²: 2.029e+07</title></path>
+<path d="M 277.3 263.9 L 287.7 263.9 L 282.5 253.9 Z" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Radeon 8060S Vulkan staged, 128²: 7.564e+07</title></path>
+<path d="M 373.6 206.4 L 383.9 206.4 L 378.8 196.4 Z" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Radeon 8060S Vulkan staged, 256²: 2.041e+08</title></path>
+<path d="M 469.8 179.9 L 480.2 179.9 L 475.0 169.9 Z" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Radeon 8060S Vulkan staged, 512²: 3.228e+08</title></path>
+<path d="M 566.0 192.1 L 576.5 192.1 L 571.2 182.1 Z" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Radeon 8060S Vulkan staged, 1024²: 2.612e+08</title></path>
+<path d="M 662.3 225.1 L 672.7 225.1 L 667.5 215.1 Z" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Radeon 8060S Vulkan staged, 2048²: 1.477e+08</title></path>
+<path d="M 758.5 224.3 L 769.0 224.3 L 763.8 214.3 Z" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Radeon 8060S Vulkan staged, 4096²: 1.500e+08</title></path>
+<path d="M 854.8 234.8 L 865.2 234.8 L 860.0 224.8 Z" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Radeon 8060S Vulkan staged, 8192²: 1.251e+08</title></path>
+</svg>

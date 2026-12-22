@@ -105,9 +105,15 @@ Intel Arc 140T APU, Intel UHD Graphics 770 APU mapped):
 
 At 2048×2048, the RTX 2060 Vulkan staged entry (1.952e8) reaches **68.6%** of the CUDA
 RTX 2060 reference in `bench/gpus.txt` (2.847e8) and **69.2%** of the same-host CUDA run
-(2.819e8, used to isolate backend differences from SKU/clock/run-condition variation):
+(2.819e8, used to isolate backend differences from SKU/clock/run-condition variation).
+The same chart also shows the Radeon 8060S Vulkan mapped and staged sweeps on this APU:
 
-![RTX 2060 CUDA vs Vulkan grid scaling](bench/rtx2060-scaling-cuda-vs-vulkan.svg)
+![CUDA vs Vulkan scaling: RTX 2060 and Radeon 8060S](bench/cuda-vs-vulkan-scaling.svg)
+
+On the Radeon 8060S, `MUMAX3_VK_POLICY=staged` is consistently ~6–8% faster than the
+auto-selected mapped path on this unified-memory APU (**1.477e8** vs. **1.384e8** at
+2048×2048, peaking at **1.500e8** at 4096×4096, and **1.251e8** vs. **1.127e8** at
+8192×8192).
 
 The optimized Vulkan backend is close to CUDA on small grids (about **90%** at 32×32)
 and falls off on larger grids: at 8192×8192 Vulkan (1.037e8) is **40.5%** of same-host
@@ -116,9 +122,10 @@ and **1.703e7** at 8192×8192 with unified mapped memory; the Intel UHD Graphics
 **2.435e7** at 2048×2048 and **1.976e7** at 8192×8192, the same plateau with a ~18% higher
 top than the 730; the Intel Arc 140T reaches
 5.774e7 at 2048×2048 and 1.190e7 at 8192×8192 (limited by system-memory paging on
-the shared-memory APU). The Radeon 8060S reaches **1.384e8** at 2048×2048, **1.421e8** at
-4096×4096 and **1.127e8** at 8192×8192 (full sweep in
-`bench/gpus/Radeon 8060S (Vulkan APU).txt`). Same-host CUDA sweep data is in
+the shared-memory APU). The Radeon 8060S reaches **1.384e8** mapped / **1.477e8** staged
+at 2048×2048, **1.421e8** / **1.500e8** at 4096×4096 and **1.127e8** / **1.251e8** at
+8192×8192 (full sweeps in `bench/gpus/Radeon 8060S (Vulkan APU).txt` and
+`bench/gpus/Radeon 8060S (Vulkan APU, staged).txt`). Same-host CUDA sweep data is in
 `bench/rtx2060-cuda-same-host.txt`.
 
 ## Disclaimer and limitations
