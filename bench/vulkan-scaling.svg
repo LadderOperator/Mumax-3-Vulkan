@@ -23,6 +23,9 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
 <line x1="90.0" y1="96.0" x2="118.0" y2="96.0" stroke="#ff7f0e" stroke-width="2.5"/>
 <path d="M 104.0 90.4 L 109.2 100.4 L 98.8 100.4 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"></path>
 <text x="126.0" y="100.0" class="legend">Intel UHD Graphics 770 (Vulkan APU, mapped)</text>
+<line x1="445.0" y1="96.0" x2="473.0" y2="96.0" stroke="#9467bd" stroke-width="2.5"/>
+<path d="M 459.0 90.8 L 463.9 94.4 L 462.1 100.2 L 455.9 100.2 L 454.1 94.4 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"></path>
+<text x="481.0" y="100.0" class="legend">Radeon 8060S (Vulkan APU, mapped)</text>
 <line x1="90" y1="530.0" x2="900" y2="530.0" class="grid"/>
 <text x="80" y="534.0" text-anchor="end" class="tick">100K</text>
 <line x1="90" y1="425.0" x2="900" y2="425.0" class="grid"/>
@@ -95,4 +98,14 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
 <path d="M 697.5 273.8 L 702.7 283.8 L 692.3 283.8 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 2048²: 2.435e+07</title></path>
 <path d="M 798.8 277.2 L 804.0 287.2 L 793.5 287.2 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 4096²: 2.260e+07</title></path>
 <path d="M 900.0 283.3 L 905.2 293.3 L 894.8 293.3 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 8192²: 1.976e+07</title></path>
+<polyline fill="none" stroke="#9467bd" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,346.5 191.2,286.3 292.5,227.8 393.8,185.2 495.0,172.3 596.2,176.6 697.5,200.2 798.8,199.0 900.0,209.5"/>
+<path d="M 90.0 341.3 L 94.9 344.9 L 93.1 350.7 L 86.9 350.7 L 85.1 344.9 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S (Vulkan APU, mapped), 32²: 5.589e+06</title></path>
+<path d="M 191.2 281.1 L 196.2 284.7 L 194.3 290.5 L 188.2 290.5 L 186.3 284.7 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S (Vulkan APU, mapped), 64²: 2.094e+07</title></path>
+<path d="M 292.5 222.6 L 297.4 226.2 L 295.6 232.0 L 289.4 232.0 L 287.6 226.2 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S (Vulkan APU, mapped), 128²: 7.559e+07</title></path>
+<path d="M 393.8 180.0 L 398.7 183.6 L 396.8 189.4 L 390.7 189.4 L 388.8 183.6 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S (Vulkan APU, mapped), 256²: 1.924e+08</title></path>
+<path d="M 495.0 167.1 L 499.9 170.7 L 498.1 176.5 L 491.9 176.5 L 490.1 170.7 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S (Vulkan APU, mapped), 512²: 2.552e+08</title></path>
+<path d="M 596.2 171.4 L 601.2 175.0 L 599.3 180.9 L 593.2 180.9 L 591.3 175.0 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S (Vulkan APU, mapped), 1024²: 2.319e+08</title></path>
+<path d="M 697.5 195.0 L 702.4 198.6 L 700.6 204.4 L 694.4 204.4 L 692.6 198.6 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S (Vulkan APU, mapped), 2048²: 1.384e+08</title></path>
+<path d="M 798.8 193.8 L 803.7 197.4 L 801.8 203.2 L 795.7 203.2 L 793.8 197.4 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S (Vulkan APU, mapped), 4096²: 1.421e+08</title></path>
+<path d="M 900.0 204.3 L 904.9 207.9 L 903.1 213.7 L 896.9 213.7 L 895.1 207.9 Z" fill="#ffffff" stroke="#9467bd" stroke-width="2"><title>Radeon 8060S (Vulkan APU, mapped), 8192²: 1.127e+08</title></path>
 </svg>

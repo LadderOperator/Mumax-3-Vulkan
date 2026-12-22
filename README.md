@@ -77,7 +77,7 @@ Linux builds are currently built from source (see [Building](#building)).
 | 41 | GTX 1080 | 1.897e8 |
 | 42 | GTX 1070 | 1.703e8 |
 | 44 | Quadro M5000 | 1.421e8 |
-| **45** | **Radeon 8060S (Vulkan APU)** | **1.372e8** |
+| **45** | **Radeon 8060S (Vulkan APU)** | **1.384e8** |
 | 46 | GTX 980 | 1.322e8 |
 | **54** | **Intel Arc 140T (Vulkan APU)** | **5.774e7** |
 | 55 | GTX 860M | 5.528e7 |
@@ -98,8 +98,8 @@ reference, not a strict CUDA comparison.
 **Vulkan scaling and CUDA comparison** (`bench/bench.mx3`):
 
 Vulkan throughput across grid sizes for all Vulkan devices with full sweeps in
-`bench/gpus/` (RTX 2060 staged, Intel UHD Graphics 730 APU mapped, Intel Arc 140T APU,
-Intel UHD Graphics 770 APU mapped):
+`bench/gpus/` (RTX 2060 staged, Radeon 8060S APU mapped, Intel UHD Graphics 730 APU mapped,
+Intel Arc 140T APU, Intel UHD Graphics 770 APU mapped):
 
 ![Vulkan devices grid scaling](bench/vulkan-scaling.svg)
 
@@ -116,8 +116,10 @@ and **1.703e7** at 8192×8192 with unified mapped memory; the Intel UHD Graphics
 **2.435e7** at 2048×2048 and **1.976e7** at 8192×8192, the same plateau with a ~18% higher
 top than the 730; the Intel Arc 140T reaches
 5.774e7 at 2048×2048 and 1.190e7 at 8192×8192 (limited by system-memory paging on
-the shared-memory APU). Radeon 8060S has only a 2048×2048 reference point (1.372e8) in the
-leaderboard. Same-host CUDA sweep data is in `bench/rtx2060-cuda-same-host.txt`.
+the shared-memory APU). The Radeon 8060S reaches **1.384e8** at 2048×2048, **1.421e8** at
+4096×4096 and **1.127e8** at 8192×8192 (full sweep in
+`bench/gpus/Radeon 8060S (Vulkan APU).txt`). Same-host CUDA sweep data is in
+`bench/rtx2060-cuda-same-host.txt`.
 
 ## Disclaimer and limitations
 
