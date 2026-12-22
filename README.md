@@ -157,7 +157,7 @@ at 2048×2048, **1.421e8** / **1.500e8** at 4096×4096 and **1.127e8** / **1.251
   - CUDA→Vulkan migration: carried out with the assistance of a locally deployed
     **Qwen4-35B-A3B** language model.
   - Deep performance optimization (command submission batching, descriptor caching,
-    VkFFT batching, host-memory peak reduction): **DeepSeek-flash-v4.1-1210**.
+    VkFFT batching, host-memory peak reduction): **DeepSeek-flash-v4.1-1214**.
 
 ## Building
 
