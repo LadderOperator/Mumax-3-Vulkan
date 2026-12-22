@@ -78,16 +78,16 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
 <rect x="693.3" y="263.6" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 2048²: 3.143e+07</title></rect>
 <rect x="794.5" y="268.5" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 4096²: 2.825e+07</title></rect>
 <rect x="895.8" y="279.1" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 8192²: 2.236e+07</title></rect>
-<polyline fill="none" stroke="#1f77b4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,380.9 191.2,313.9 292.5,264.8 393.8,231.5 495.0,221.9 596.2,237.5 697.5,240.0 798.8,247.6 900.0,312.1"/>
-<path d="M 90.0 375.9 L 95.0 380.9 L 90.0 385.9 L 85.0 380.9 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 32²: 2.633e+06</title></path>
-<path d="M 191.2 308.9 L 196.2 313.9 L 191.2 318.9 L 186.2 313.9 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 64²: 1.142e+07</title></path>
-<path d="M 292.5 259.8 L 297.5 264.8 L 292.5 269.8 L 287.5 264.8 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 128²: 3.353e+07</title></path>
-<path d="M 393.8 226.5 L 398.8 231.5 L 393.8 236.5 L 388.8 231.5 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 256²: 6.969e+07</title></path>
-<path d="M 495.0 216.9 L 500.0 221.9 L 495.0 226.9 L 490.0 221.9 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 512²: 8.593e+07</title></path>
-<path d="M 596.2 232.5 L 601.2 237.5 L 596.2 242.5 L 591.2 237.5 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 1024²: 6.112e+07</title></path>
-<path d="M 697.5 235.0 L 702.5 240.0 L 697.5 245.0 L 692.5 240.0 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 2048²: 5.774e+07</title></path>
-<path d="M 798.8 242.6 L 803.8 247.6 L 798.8 252.6 L 793.8 247.6 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 4096²: 4.894e+07</title></path>
-<path d="M 900.0 307.1 L 905.0 312.1 L 900.0 317.1 L 895.0 312.1 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 8192²: 1.190e+07</title></path>
+<polyline fill="none" stroke="#1f77b4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,391.1 191.2,331.1 292.5,274.4 393.8,222.2 495.0,199.5 596.2,217.6 697.5,216.9 798.8,225.2 900.0,276.2"/>
+<path d="M 90.0 386.1 L 95.0 391.1 L 90.0 396.1 L 85.0 391.1 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 32²: 2.101e+06</title></path>
+<path d="M 191.2 326.1 L 196.2 331.1 L 191.2 336.1 L 186.2 331.1 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 64²: 7.836e+06</title></path>
+<path d="M 292.5 269.4 L 297.5 274.4 L 292.5 279.4 L 287.5 274.4 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 128²: 2.720e+07</title></path>
+<path d="M 393.8 217.2 L 398.8 222.2 L 393.8 227.2 L 388.8 222.2 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 256²: 8.539e+07</title></path>
+<path d="M 495.0 194.5 L 500.0 199.5 L 495.0 204.5 L 490.0 199.5 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 512²: 1.405e+08</title></path>
+<path d="M 596.2 212.6 L 601.2 217.6 L 596.2 222.6 L 591.2 217.6 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 1024²: 9.444e+07</title></path>
+<path d="M 697.5 211.9 L 702.5 216.9 L 697.5 221.9 L 692.5 216.9 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 2048²: 9.593e+07</title></path>
+<path d="M 798.8 220.2 L 803.8 225.2 L 798.8 230.2 L 793.8 225.2 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 4096²: 7.999e+07</title></path>
+<path d="M 900.0 271.2 L 905.0 276.2 L 900.0 281.2 L 895.0 276.2 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 8192²: 2.614e+07</title></path>
 <polyline fill="none" stroke="#ff7f0e" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,382.8 191.2,312.7 292.5,259.6 393.8,244.1 495.0,236.6 596.2,250.5 697.5,261.9 798.8,266.3 900.0,276.7"/>
 <path d="M 90.0 377.2 L 95.2 387.2 L 84.8 387.2 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 32²: 2.523e+06</title></path>
 <path d="M 191.2 307.1 L 196.4 317.1 L 186.1 317.1 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 64²: 1.175e+07</title></path>
