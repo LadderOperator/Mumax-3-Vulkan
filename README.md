@@ -71,11 +71,11 @@ Linux builds are currently built from source (see [Building](#building)).
 
 | Rank | Device | Throughput (cells·evals/s) |
 |---:|---|---:|
-| 37 | GTX 980 Ti | 1.996e8 |
-| **39** | **RTX 2060 (Vulkan)** | **1.952e8** |
-| 40 | Tesla T4 | 1.904e8 |
-| 41 | GTX 1080 | 1.897e8 |
-| 42 | GTX 1070 | 1.703e8 |
+| 30 | RTX 2060 | 2.847e8 |
+| 31 | GTX 1080 Ti | 2.752e8 |
+| 32 | GTX TITAN X (Pascal) | 2.748e8 |
+| **33** | **RTX 2060 (Vulkan)** | **2.520e8** |
+| 34 | GTX 1660 Ti | 2.474e8 |
 | 44 | Quadro M5000 | 1.421e8 |
 | **45** | **Radeon 8060S (Vulkan APU)** | **1.384e8** |
 | 46 | GTX 980 | 1.322e8 |
@@ -84,18 +84,18 @@ Linux builds are currently built from source (see [Building](#building)).
 | **56** | **Intel UHD Graphics 770 (Vulkan APU)** | **3.574e7** |
 | 57 | MX150 | 3.497e7 |
 | 58 | MX250 | 3.487e7 |
-| 59 | 940MX | 2.658e7 |
-| **60** | **Intel UHD Graphics 730 (Vulkan APU)** | **2.070e7** |
+| **59** | **Intel UHD Graphics 730 (Vulkan APU)** | **3.143e7** |
+| 60 | 940MX | 2.658e7 |
 
 Sorted fastest-first (rank #1 = highest throughput). The Vulkan entries place at
-about **39th / 60** (RTX 2060, discrete GPU with `MUMAX3_VK_POLICY=staged`, GTX 1080 /
-GTX 1070 level), **45th / 60** (Radeon 8060S, GTX 980 / Quadro M5000 level),
-**54th / 60** (Intel Arc 140T, GTX 860M / GTX 1050 mobile level),
-**56th / 60** (Intel UHD Graphics 770, integrated GPU, mapped unified memory, MX150 /
-MX250 level) and **60th / 60** (Intel UHD Graphics 730, integrated GPU, mapped unified
-memory) in `bench/gpus.txt`. The RTX 2060 Vulkan run also completes the 8192×8192 tier
-(1.037e8 cells·evals/s, ~11.6 GiB peak VRAM). This is a cross-vendor, cross-backend
-reference, not a strict CUDA comparison.
+about **33rd / 60** (RTX 2060, discrete GPU with `MUMAX3_VK_POLICY=staged`, GTX 1660 Ti /
+GTX 1080 Ti level, right behind the CUDA RTX 2060), **45th / 60** (Radeon 8060S,
+GTX 980 / Quadro M5000 level), **54th / 60** (Intel Arc 140T, GTX 860M / GTX 1050 mobile
+level), **56th / 60** (Intel UHD Graphics 770, integrated GPU, mapped unified memory,
+MX150 / MX250 level) and **59th / 60** (Intel UHD Graphics 730, integrated GPU, mapped
+unified memory) in `bench/gpus.txt`. The RTX 2060 Vulkan run also completes the
+8192×8192 tier (1.800e8 cells·evals/s, ~11.6 GiB peak VRAM). This is a cross-vendor,
+cross-backend reference, not a strict CUDA comparison.
 
 **Vulkan scaling and CUDA comparison** (`bench/bench.mx3`):
 
@@ -105,8 +105,8 @@ Intel Arc 140T APU, Intel UHD Graphics 770 APU mapped):
 
 ![Vulkan devices grid scaling](bench/vulkan-scaling.svg)
 
-At 2048×2048, the RTX 2060 Vulkan staged entry (1.952e8) reaches **68.6%** of the CUDA
-RTX 2060 reference in `bench/gpus.txt` (2.847e8) and **69.2%** of the same-host CUDA run
+At 2048×2048, the RTX 2060 Vulkan staged entry (2.520e8) reaches **88.5%** of the CUDA
+RTX 2060 reference in `bench/gpus.txt` (2.847e8) and **89.4%** of the same-host CUDA run
 (2.819e8, used to isolate backend differences from SKU/clock/run-condition variation).
 The same chart also shows the Radeon 8060S Vulkan mapped and staged sweeps on this APU:
 
@@ -117,10 +117,12 @@ auto-selected mapped path on this unified-memory APU (**1.477e8** vs. **1.384e8*
 2048×2048, peaking at **1.500e8** at 4096×4096, and **1.251e8** vs. **1.127e8** at
 8192×8192).
 
-The optimized Vulkan backend is close to CUDA on small grids (about **90%** at 32×32)
-and falls off on larger grids: at 8192×8192 Vulkan (1.037e8) is **40.5%** of same-host
-CUDA (2.561e8). The Intel UHD Graphics 730 integrated GPU reaches **2.070e7** at 2048×2048
-and **1.703e7** at 8192×8192 with unified mapped memory; the Intel UHD Graphics 770 reaches
+With the plan-A/B optimizations (dynamic max-reduce grids and in-place padded demag FFT),
+Vulkan now slightly exceeds CUDA at 32×32 (**107%**: 4.427e6 vs 4.128e6) and reaches
+**89%** at 2048×2048; at 8192×8192 Vulkan (1.800e8) is **70.3%** of same-host CUDA
+(2.561e8). The plan-A/B sweep also lifts the Intel UHD Graphics 730 integrated GPU to
+**3.143e7** at 2048×2048 and **2.236e7** at 8192×8192 (peaking at **5.220e7** at 512×512),
+up from 2.070e7 / 1.703e7 before the optimization. The Intel UHD Graphics 770 reaches
 **3.574e7** at 2048×2048 and **2.585e7** at 8192×8192 (peaking at **6.232e7** at 512×512),
 i.e. 47% above its pre-optimisation sweep and now ahead of the MX150/MX250 class. The
 Intel Arc 140T reaches
