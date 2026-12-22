@@ -79,7 +79,7 @@ Linux builds are currently built from source (see [Building](#building)).
 | 44 | Quadro M5000 | 1.421e8 |
 | **45** | **Radeon 8060S (Vulkan APU)** | **1.372e8** |
 | 46 | GTX 980 | 1.322e8 |
-| 54 | Intel Arc 140T (Vulkan APU) | 5.972e7 |
+| 54 | Intel Arc 140T (Vulkan APU) | 5.774e7 |
 | 55 | GTX 860M | 5.528e7 |
 | 58 | 940MX | 2.658e7 |
 | **59** | **Intel UHD Graphics 730 (Vulkan APU)** | **2.070e7** |
@@ -110,7 +110,8 @@ The optimized Vulkan backend is close to CUDA on small grids (about **90%** at 3
 and falls off on larger grids: at 8192×8192 Vulkan (1.037e8) is **40.5%** of same-host
 CUDA (2.561e8). The Intel UHD Graphics 730 integrated GPU reaches **2.070e7** at 2048×2048
 and **1.703e7** at 8192×8192 with unified mapped memory; the Intel Arc 140T reaches
-5.972e7 at 2048×2048. Radeon 8060S has only a 2048×2048 reference point (1.372e8) in the
+5.774e7 at 2048×2048 and 1.190e7 at 8192×8192 (limited by system-memory paging on
+the shared-memory APU). Radeon 8060S has only a 2048×2048 reference point (1.372e8) in the
 leaderboard. Same-host CUDA sweep data is in `bench/rtx2060-cuda-same-host.txt`.
 
 ## Disclaimer and limitations
