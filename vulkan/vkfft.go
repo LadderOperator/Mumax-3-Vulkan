@@ -204,7 +204,7 @@ func (p *FFTPlan) RunBuffer(b *Buffer, inverse bool) error {
 		d.ringMu.Unlock()
 		return fmt.Errorf("vkfft_shim_record: %s (code %d)", shimLastError(p.plan), int32(r))
 	}
-	err = d.finishOpLocked(slot)
+	err = d.finishOpLocked(slot, p.BufferFloats)
 	d.ringMu.Unlock()
 	return err
 }

@@ -467,6 +467,14 @@ func (b *Bindings) Download(i int) ([]byte, error) { return b.bs[i].buf.dev.Down
 // fence across a whole timestep (typical LLG step: 15-25 kernels).
 const maxBatchOps = 256
 
+// maxBatchWork bounds the estimated number of elements processed by one
+// batch. On Windows a single command buffer that keeps the GPU busy longer
+// than the WDDM TDR delay (~2 s) is killed with VK_ERROR_DEVICE_LOST, which
+// happened on slow integrated GPUs at 8192² when a whole timestep was batched.
+// 256M elements is comfortably under the limit on the slowest device but
+// still lets small grids batch hundreds of kernels.
+const maxBatchWork = 256 << 20
+
 // beginBatchLocked returns the currently-open command buffer, opening the
 // next ring slot if none is open. Caller must hold ringMu.
 func (d *Device) beginBatchLocked() (int, C.VkCommandBuffer, error) {
@@ -491,6 +499,7 @@ func (d *Device) beginBatchLocked() (int, C.VkCommandBuffer, error) {
 		d.batchSlot = slot
 		d.batchOpen = true
 		d.batchOps = 0
+		d.batchWork = 0
 	}
 	return d.batchSlot, d.ringCmds[d.batchSlot], nil
 }
@@ -510,11 +519,12 @@ func (d *Device) flushBatchLocked(wait bool) error {
 	d.batchOpen = false
 	d.batchSlot = 0
 	d.batchOps = 0
+	d.batchWork = 0
 
 	si := (*C.VkSubmitInfo)(unsafe.Add(d.submitInfo,
 		uintptr(slot)*unsafe.Sizeof(C.VkSubmitInfo{})))
 	if r := C.vkQueueSubmit(d.queue, 1, si, d.ringFence[slot]); r != C.VK_SUCCESS {
-		return fmt.Errorf("vkQueueSubmit: %d", int32(r))
+		return fmt.Errorf("vkQueueSubmit: %d (slot=%d ops=%d work=%d)", int32(r), slot, d.batchOps, d.batchWork)
 	}
 	d.ringPend[slot] = true
 	if wait {
@@ -523,22 +533,18 @@ func (d *Device) flushBatchLocked(wait bool) error {
 	return nil
 }
 
-// noteOpLocked records one command in the open batch and flushes it when the
-// batch reaches maxBatchOps. Caller must hold ringMu.
-func (d *Device) noteOpLocked() error {
+// finishOpLocked closes one recorded operation with a compute/transfer memory
+// barrier (so the next batched command sees its writes) and accounts for it,
+// flushing the batch when either operation count or estimated work is large.
+// Caller must hold ringMu; slot is the batch slot returned by beginBatchLocked.
+func (d *Device) finishOpLocked(slot int, work uint64) error {
+	C.vk_cmd_mem_barrier(d.ringCmds[slot])
 	d.batchOps++
-	if d.batchOps >= maxBatchOps {
+	d.batchWork += work
+	if d.batchOps >= maxBatchOps || d.batchWork >= maxBatchWork {
 		return d.flushBatchLocked(false)
 	}
 	return nil
-}
-
-// finishOpLocked closes one recorded operation with a compute/transfer memory
-// barrier (so the next batched command sees its writes) and accounts for it.
-// Caller must hold ringMu; slot is the batch slot returned by beginBatchLocked.
-func (d *Device) finishOpLocked(slot int) error {
-	C.vk_cmd_mem_barrier(d.ringCmds[slot])
-	return d.noteOpLocked()
 }
 
 // Dispatch appends the program dispatch to the open command buffer: binds the
@@ -570,7 +576,9 @@ func (d *Device) Dispatch(prog *Program, bnd *Bindings, push []byte, local, grou
 	}
 
 	C.vkCmdDispatch(cmd, C.uint(groups[0]), C.uint(groups[1]), C.uint(groups[2]))
-	return d.finishOpLocked(slot)
+	work := uint64(groups[0]) * uint64(groups[1]) * uint64(groups[2]) *
+		uint64(local[0]) * uint64(local[1]) * uint64(local[2])
+	return d.finishOpLocked(slot, work)
 }
 
 // CopyBufferAsync appends one vkCmdCopyBuffer (src -> dst, n bytes at each
@@ -593,7 +601,7 @@ func (d *Device) CopyBufferAsync(dst, src *Buffer, n uint64) error {
 		C.VkDeviceSize(n))
 	defer C.free(rc)
 	C.vkCmdCopyBuffer(cmd, src.handle, dst.handle, 1, (*C.VkBufferCopy)(rc))
-	return d.finishOpLocked(slot)
+	return d.finishOpLocked(slot, n/4)
 }
 
 // FillBufferAsync appends a fill of `size` bytes of dst starting at byte
@@ -617,7 +625,7 @@ func (d *Device) FillBufferAsync(dst *Buffer, offset, size uint64, value uint32)
 	}
 	C.vkCmdFillBuffer(cmd, dst.handle, C.VkDeviceSize(offset+dst.descOff),
 		C.VkDeviceSize(size), C.uint32_t(value))
-	return d.finishOpLocked(slot)
+	return d.finishOpLocked(slot, size/4)
 }
 
 // DispatchGrid dispatches covering N elements with the shader's local size.

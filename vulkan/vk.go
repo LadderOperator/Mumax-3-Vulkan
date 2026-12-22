@@ -69,6 +69,7 @@ type Device struct {
 	batchOpen bool
 	batchSlot int
 	batchOps  int
+	batchWork uint64
 
 	// C-memory slots shared by every submission (cgo pointer rule: structs
 	// that carry pointer members live in C memory). cmdHandles[i] holds the
@@ -313,6 +314,7 @@ func (d *Device) initRing(n int) error {
 	d.batchOpen = false
 	d.batchSlot = 0
 	d.batchOps = 0
+	d.batchWork = 0
 	return nil
 }
 
@@ -691,6 +693,7 @@ func (d *Device) Sync() {
 		d.batchOpen = false
 		d.batchSlot = 0
 		d.batchOps = 0
+		d.batchWork = 0
 	}
 	d.ringMu.Unlock()
 	timer.Stop("vkSync")
