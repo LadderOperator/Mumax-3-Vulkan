@@ -81,17 +81,19 @@ Linux builds are currently built from source (see [Building](#building)).
 | 46 | GTX 980 | 1.322e8 |
 | **54** | **Intel Arc 140T (Vulkan APU)** | **5.774e7** |
 | 55 | GTX 860M | 5.528e7 |
-| 58 | 940MX | 2.658e7 |
-| **59** | **Intel UHD Graphics 770 (Vulkan APU)** | **2.435e7** |
+| **56** | **Intel UHD Graphics 770 (Vulkan APU)** | **3.574e7** |
+| 57 | MX150 | 3.497e7 |
+| 58 | MX250 | 3.487e7 |
+| 59 | 940MX | 2.658e7 |
 | **60** | **Intel UHD Graphics 730 (Vulkan APU)** | **2.070e7** |
 
 Sorted fastest-first (rank #1 = highest throughput). The Vulkan entries place at
 about **39th / 60** (RTX 2060, discrete GPU with `MUMAX3_VK_POLICY=staged`, GTX 1080 /
 GTX 1070 level), **45th / 60** (Radeon 8060S, GTX 980 / Quadro M5000 level),
 **54th / 60** (Intel Arc 140T, GTX 860M / GTX 1050 mobile level),
-**59th / 60** (Intel UHD Graphics 770, integrated GPU, mapped unified memory) and
-**60th / 60** (Intel UHD Graphics 730, integrated GPU, mapped unified memory) in
-`bench/gpus.txt`. The RTX 2060 Vulkan run also completes the 8192×8192 tier
+**56th / 60** (Intel UHD Graphics 770, integrated GPU, mapped unified memory, MX150 /
+MX250 level) and **60th / 60** (Intel UHD Graphics 730, integrated GPU, mapped unified
+memory) in `bench/gpus.txt`. The RTX 2060 Vulkan run also completes the 8192×8192 tier
 (1.037e8 cells·evals/s, ~11.6 GiB peak VRAM). This is a cross-vendor, cross-backend
 reference, not a strict CUDA comparison.
 
@@ -119,8 +121,9 @@ The optimized Vulkan backend is close to CUDA on small grids (about **90%** at 3
 and falls off on larger grids: at 8192×8192 Vulkan (1.037e8) is **40.5%** of same-host
 CUDA (2.561e8). The Intel UHD Graphics 730 integrated GPU reaches **2.070e7** at 2048×2048
 and **1.703e7** at 8192×8192 with unified mapped memory; the Intel UHD Graphics 770 reaches
-**2.435e7** at 2048×2048 and **1.976e7** at 8192×8192, the same plateau with a ~18% higher
-top than the 730; the Intel Arc 140T reaches
+**3.574e7** at 2048×2048 and **2.585e7** at 8192×8192 (peaking at **6.232e7** at 512×512),
+i.e. 47% above its pre-optimisation sweep and now ahead of the MX150/MX250 class. The
+Intel Arc 140T reaches
 5.774e7 at 2048×2048 and 1.190e7 at 8192×8192 (limited by system-memory paging on
 the shared-memory APU). The Radeon 8060S reaches **1.384e8** mapped / **1.477e8** staged
 at 2048×2048, **1.421e8** / **1.500e8** at 4096×4096 and **1.127e8** / **1.251e8** at
