@@ -78,8 +78,9 @@ values in `bench/gpus.txt`.
 | 44 | Quadro M5000 | 1.421e8 |
 | **45** | **Radeon 8060S (Vulkan APU)** | **1.384e8** |
 | 46 | GTX 980 | 1.322e8 |
-| **54** | **Intel Arc 140T (Vulkan APU)** | **5.774e7** |
-| 55 | GTX 860M | 5.528e7 |
+| 50 | GTX 1650 (mobile) | 9.754e7 |
+| **51** | **Intel Arc 140T (Vulkan APU)** | **9.593e7** |
+| 52 | RTX 2050 (mobile) | 8.490e7 |
 | **56** | **Intel UHD Graphics 770 (Vulkan APU)** | **3.574e7** |
 | 57 | MX150 | 3.497e7 |
 | 58 | MX250 | 3.487e7 |
@@ -90,7 +91,7 @@ In words: RTX 2060 Vulkan lands **33rd / 60**, between the GTX TITAN X (Pascal) 
 2.748e8) and the GTX 1660 Ti (34th, 2.474e8) — GTX 1660 Ti class, rather than the
 GTX 1080 / GTX 1070 range. This is the **first Vulkan entry to reach the middle of the
 60-entry leaderboard**, a milestone worth noting for a cross-vendor backend. Radeon
-8060S is 45th (GTX 980 / Quadro M5000 range). Intel Arc 140T is 54th (GTX 860M range).
+8060S is 45th (GTX 980 / Quadro M5000 range). Intel Arc 140T is 51st (GTX 1650 / RTX 2050 mobile range).
 The two integrated GPUs — UHD 770 at 56th and UHD 730 at 59th — land in the MX150 / MX250
 range. This table mixes vendors and backends; it is a rough reference, not a CUDA parity
 test.
@@ -117,8 +118,9 @@ Numbers worth remembering:
   plan-A/B work it was 2.070e7 / 1.703e7.
 - Intel UHD 770: 3.574e7 at 2048², 2.585e7 at 8192², peak 6.232e7 at 512² — 47% above
   its pre-optimisation sweep.
-- Intel Arc 140T: 5.774e7 at 2048², drops to 1.190e7 at 8192² (system-memory paging on
-  the shared-memory APU).
+- Intel Arc 140T: 9.593e7 at 2048², 2.614e7 at 8192², peak 1.405e8 at 512². The
+  plan-A/B optimisations lift it from 5.774e7 / 1.190e7, and the 8192² tier now
+  completes without system-memory paging (pagefile peak 0 MB vs 2.65 GB before).
 - Radeon 8060S: 1.421e8 mapped / 1.500e8 staged at 4096², 1.127e8 / 1.251e8 at 8192².
 
 Same-host CUDA sweep data: `bench/rtx2060-cuda-same-host.txt`.
