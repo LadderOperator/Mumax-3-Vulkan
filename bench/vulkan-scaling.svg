@@ -11,15 +11,18 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
 <rect width="940" height="600" fill="#ffffff"/>
 <text x="90" y="28" class="title">Vulkan devices across grid sizes</text>
 <text x="90" y="48" class="subtitle">bench/bench.mx3, Heun solver · throughput in cells·evals/s (log scale)</text>
-<line x1="90" y1="78" x2="118" y2="78" stroke="#d62728" stroke-width="2.5"/>
-<circle cx="104" cy="78" r="4.2" fill="#fff" stroke="#d62728" stroke-width="2"/>
-<text x="126" y="82" class="legend">RTX 2060 (Vulkan, staged)</text>
-<line x1="293.0" y1="78" x2="321.0" y2="78" stroke="#2ca02c" stroke-width="2.5"/>
-<rect x="303.0" y="74" width="8" height="8" fill="#fff" stroke="#2ca02c" stroke-width="2"/>
-<text x="329.0" y="82" class="legend">Intel UHD Graphics 730 (Vulkan APU, mapped)</text>
-<line x1="607.6" y1="78" x2="635.6" y2="78" stroke="#1f77b4" stroke-width="2.5"/>
-<path d="M 621.6 73 L 626.6 78 L 621.6 83 L 616.6 78 Z" fill="#fff" stroke="#1f77b4" stroke-width="2"/>
-<text x="643.6" y="82" class="legend">Intel Arc 140T (Vulkan APU)</text>
+<line x1="90.0" y1="74.0" x2="118.0" y2="74.0" stroke="#d62728" stroke-width="2.5"/>
+<circle cx="104.0" cy="74.0" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"></circle>
+<text x="126.0" y="78.0" class="legend">RTX 2060 (Vulkan, staged)</text>
+<line x1="296.3" y1="74.0" x2="324.3" y2="74.0" stroke="#2ca02c" stroke-width="2.5"/>
+<rect x="306.1" y="69.8" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"></rect>
+<text x="332.3" y="78.0" class="legend">Intel UHD Graphics 730 (Vulkan APU, mapped)</text>
+<line x1="611.2" y1="74.0" x2="639.2" y2="74.0" stroke="#1f77b4" stroke-width="2.5"/>
+<path d="M 625.2 69.0 L 630.2 74.0 L 625.2 79.0 L 620.2 74.0 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"></path>
+<text x="647.2" y="78.0" class="legend">Intel Arc 140T (Vulkan APU)</text>
+<line x1="90.0" y1="96.0" x2="118.0" y2="96.0" stroke="#ff7f0e" stroke-width="2.5"/>
+<path d="M 104.0 90.4 L 109.2 100.4 L 98.8 100.4 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"></path>
+<text x="126.0" y="100.0" class="legend">Intel UHD Graphics 770 (Vulkan APU, mapped)</text>
 <line x1="90" y1="530.0" x2="900" y2="530.0" class="grid"/>
 <text x="80" y="534.0" text-anchor="end" class="tick">100K</text>
 <line x1="90" y1="425.0" x2="900" y2="425.0" class="grid"/>
@@ -30,55 +33,66 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
 <text x="80" y="219.0" text-anchor="end" class="tick">100M</text>
 <line x1="90" y1="110.0" x2="900" y2="110.0" class="grid"/>
 <text x="80" y="114.0" text-anchor="end" class="tick">1G</text>
-<line x1="90" y1="110" x2="90" y2="530" class="axis"/>
-<line x1="90" y1="530" x2="900" y2="530" class="axis"/>
+<line x1="90" y1="110.0" x2="90" y2="530.0" class="axis"/>
+<line x1="90" y1="530.0" x2="900" y2="530.0" class="axis"/>
 <text x="24" y="320.0" transform="rotate(-90 24 320.0)" text-anchor="middle" class="tick">throughput (cells·evals/s)</text>
 <line x1="90.0" y1="530" x2="90.0" y2="535" class="axis"/>
-<text x="90.0" y="551" text-anchor="middle" class="tick">32²</text>
+<text x="90.0" y="556" text-anchor="middle" class="tick">32²</text>
 <line x1="191.2" y1="530" x2="191.2" y2="535" class="axis"/>
-<text x="191.2" y="551" text-anchor="middle" class="tick">64²</text>
+<text x="191.2" y="556" text-anchor="middle" class="tick">64²</text>
 <line x1="292.5" y1="530" x2="292.5" y2="535" class="axis"/>
-<text x="292.5" y="551" text-anchor="middle" class="tick">128²</text>
+<text x="292.5" y="556" text-anchor="middle" class="tick">128²</text>
 <line x1="393.8" y1="530" x2="393.8" y2="535" class="axis"/>
-<text x="393.8" y="551" text-anchor="middle" class="tick">256²</text>
+<text x="393.8" y="556" text-anchor="middle" class="tick">256²</text>
 <line x1="495.0" y1="530" x2="495.0" y2="535" class="axis"/>
-<text x="495.0" y="551" text-anchor="middle" class="tick">512²</text>
+<text x="495.0" y="556" text-anchor="middle" class="tick">512²</text>
 <line x1="596.2" y1="530" x2="596.2" y2="535" class="axis"/>
-<text x="596.2" y="551" text-anchor="middle" class="tick">1024²</text>
+<text x="596.2" y="556" text-anchor="middle" class="tick">1024²</text>
 <line x1="697.5" y1="530" x2="697.5" y2="535" class="axis"/>
-<text x="697.5" y="551" text-anchor="middle" class="tick">2048²</text>
+<text x="697.5" y="556" text-anchor="middle" class="tick">2048²</text>
 <line x1="798.8" y1="530" x2="798.8" y2="535" class="axis"/>
-<text x="798.8" y="551" text-anchor="middle" class="tick">4096²</text>
+<text x="798.8" y="556" text-anchor="middle" class="tick">4096²</text>
 <line x1="900.0" y1="530" x2="900.0" y2="535" class="axis"/>
-<text x="900.0" y="551" text-anchor="middle" class="tick">8192²</text>
+<text x="900.0" y="556" text-anchor="middle" class="tick">8192²</text>
 <text x="495.0" y="582" text-anchor="middle" class="tick">FFT grid size (Nx × Ny × 1)</text>
 <polyline fill="none" stroke="#d62728" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,365.0 191.2,308.0 292.5,247.6 393.8,206.2 495.0,193.7 596.2,187.4 697.5,184.5 798.8,190.2 900.0,213.3"/>
-<circle cx="90.0" cy="365.0" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 32²: 3.730e6</title></circle>
-<circle cx="191.2" cy="308.0" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 64²: 1.301e7</title></circle>
-<circle cx="292.5" cy="247.6" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 128²: 4.894e7</title></circle>
-<circle cx="393.8" cy="206.2" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 256²: 1.212e8</title></circle>
-<circle cx="495.0" cy="193.7" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 512²: 1.597e8</title></circle>
-<circle cx="596.2" cy="187.4" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 1024²: 1.830e8</title></circle>
-<circle cx="697.5" cy="184.5" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 2048²: 1.952e8</title></circle>
-<circle cx="798.8" cy="190.2" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 4096²: 1.723e8</title></circle>
-<circle cx="900.0" cy="213.3" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 8192²: 1.037e8</title></circle>
+<circle cx="90.0" cy="365.0" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 32²: 3.730e+06</title></circle>
+<circle cx="191.2" cy="308.0" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 64²: 1.301e+07</title></circle>
+<circle cx="292.5" cy="247.6" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 128²: 4.894e+07</title></circle>
+<circle cx="393.8" cy="206.2" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 256²: 1.212e+08</title></circle>
+<circle cx="495.0" cy="193.7" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 512²: 1.597e+08</title></circle>
+<circle cx="596.2" cy="187.4" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 1024²: 1.830e+08</title></circle>
+<circle cx="697.5" cy="184.5" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 2048²: 1.952e+08</title></circle>
+<circle cx="798.8" cy="190.2" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 4096²: 1.723e+08</title></circle>
+<circle cx="900.0" cy="213.3" r="4.2" fill="#ffffff" stroke="#d62728" stroke-width="2"><title>RTX 2060 (Vulkan, staged), 8192²: 1.037e+08</title></circle>
 <polyline fill="none" stroke="#2ca02c" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,369.1 191.2,316.1 292.5,284.6 393.8,273.2 495.0,272.8 596.2,283.7 697.5,286.8 798.8,289.6 900.0,295.7"/>
-<rect x="85.8" y="364.9" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 32²: 3.408e6</title></rect>
-<rect x="187.1" y="311.9" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 64²: 1.088e7</title></rect>
-<rect x="288.3" y="280.4" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 128²: 2.173e7</title></rect>
-<rect x="389.6" y="269.0" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 256²: 2.791e7</title></rect>
-<rect x="490.8" y="268.6" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 512²: 2.818e7</title></rect>
-<rect x="592.0" y="279.5" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 1024²: 2.219e7</title></rect>
-<rect x="693.3" y="282.6" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 2048²: 2.070e7</title></rect>
-<rect x="794.5" y="285.4" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 4096²: 1.948e7</title></rect>
-<rect x="895.8" y="291.5" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 8192²: 1.703e7</title></rect>
-<polyline fill="none" stroke="#1f77b4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,482.9 191.2,425.3 292.5,350.1 393.8,298.4 495.0,258.0 596.2,240.1 697.5,238.5 798.8,255.0"/>
-<path d="M 90.0 477.9 L 95.0 482.9 L 90.0 487.9 L 85.0 482.9 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 32²: 2.808e5</title></path>
-<path d="M 191.2 420.3 L 196.2 425.3 L 191.2 430.3 L 186.2 425.3 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 64²: 9.942e5</title></path>
-<path d="M 292.5 345.1 L 297.5 350.1 L 292.5 355.1 L 287.5 350.1 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 128²: 5.167e6</title></path>
-<path d="M 393.8 293.4 L 398.8 298.4 L 393.8 303.4 L 388.8 298.4 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 256²: 1.606e7</title></path>
-<path d="M 495.0 253.0 L 500.0 258.0 L 495.0 263.0 L 490.0 258.0 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 512²: 3.893e7</title></path>
-<path d="M 596.2 235.1 L 601.2 240.1 L 596.2 245.1 L 591.2 240.1 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 1024²: 5.761e7</title></path>
-<path d="M 697.5 233.5 L 702.5 238.5 L 697.5 243.5 L 692.5 238.5 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 2048²: 5.972e7</title></path>
-<path d="M 798.8 250.0 L 803.8 255.0 L 798.8 260.0 L 793.8 255.0 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 4096²: 4.155e7</title></path>
+<rect x="85.8" y="364.9" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 32²: 3.408e+06</title></rect>
+<rect x="187.1" y="311.9" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 64²: 1.088e+07</title></rect>
+<rect x="288.3" y="280.4" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 128²: 2.173e+07</title></rect>
+<rect x="389.6" y="269.0" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 256²: 2.791e+07</title></rect>
+<rect x="490.8" y="268.6" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 512²: 2.818e+07</title></rect>
+<rect x="592.0" y="279.5" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 1024²: 2.219e+07</title></rect>
+<rect x="693.3" y="282.6" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 2048²: 2.070e+07</title></rect>
+<rect x="794.5" y="285.4" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 4096²: 1.948e+07</title></rect>
+<rect x="895.8" y="291.5" width="8.4" height="8.4" fill="#ffffff" stroke="#2ca02c" stroke-width="2"><title>Intel UHD Graphics 730 (Vulkan APU, mapped), 8192²: 1.703e+07</title></rect>
+<polyline fill="none" stroke="#1f77b4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,380.9 191.2,313.9 292.5,264.8 393.8,231.5 495.0,221.9 596.2,237.5 697.5,240.0 798.8,247.6 900.0,312.1"/>
+<path d="M 90.0 375.9 L 95.0 380.9 L 90.0 385.9 L 85.0 380.9 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 32²: 2.633e+06</title></path>
+<path d="M 191.2 308.9 L 196.2 313.9 L 191.2 318.9 L 186.2 313.9 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 64²: 1.142e+07</title></path>
+<path d="M 292.5 259.8 L 297.5 264.8 L 292.5 269.8 L 287.5 264.8 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 128²: 3.353e+07</title></path>
+<path d="M 393.8 226.5 L 398.8 231.5 L 393.8 236.5 L 388.8 231.5 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 256²: 6.969e+07</title></path>
+<path d="M 495.0 216.9 L 500.0 221.9 L 495.0 226.9 L 490.0 221.9 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 512²: 8.593e+07</title></path>
+<path d="M 596.2 232.5 L 601.2 237.5 L 596.2 242.5 L 591.2 237.5 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 1024²: 6.112e+07</title></path>
+<path d="M 697.5 235.0 L 702.5 240.0 L 697.5 245.0 L 692.5 240.0 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 2048²: 5.774e+07</title></path>
+<path d="M 798.8 242.6 L 803.8 247.6 L 798.8 252.6 L 793.8 247.6 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 4096²: 4.894e+07</title></path>
+<path d="M 900.0 307.1 L 905.0 312.1 L 900.0 317.1 L 895.0 312.1 Z" fill="#ffffff" stroke="#1f77b4" stroke-width="2"><title>Intel Arc 140T (Vulkan APU), 8192²: 1.190e+07</title></path>
+<polyline fill="none" stroke="#ff7f0e" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="90.0,395.3 191.2,348.8 292.5,296.4 393.8,281.5 495.0,270.6 596.2,276.7 697.5,279.4 798.8,282.8 900.0,288.9"/>
+<path d="M 90.0 389.7 L 95.2 399.7 L 84.8 399.7 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 32²: 1.919e+06</title></path>
+<path d="M 191.2 343.2 L 196.4 353.2 L 186.1 353.2 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 64²: 5.320e+06</title></path>
+<path d="M 292.5 290.8 L 297.7 300.8 L 287.3 300.8 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 128²: 1.678e+07</title></path>
+<path d="M 393.8 275.9 L 398.9 285.9 L 388.6 285.9 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 256²: 2.326e+07</title></path>
+<path d="M 495.0 265.0 L 500.2 275.0 L 489.8 275.0 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 512²: 2.952e+07</title></path>
+<path d="M 596.2 271.1 L 601.5 281.1 L 591.0 281.1 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 1024²: 2.586e+07</title></path>
+<path d="M 697.5 273.8 L 702.7 283.8 L 692.3 283.8 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 2048²: 2.435e+07</title></path>
+<path d="M 798.8 277.2 L 804.0 287.2 L 793.5 287.2 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 4096²: 2.260e+07</title></path>
+<path d="M 900.0 283.3 L 905.2 293.3 L 894.8 293.3 Z" fill="#ffffff" stroke="#ff7f0e" stroke-width="2"><title>Intel UHD Graphics 770 (Vulkan APU, mapped), 8192²: 1.976e+07</title></path>
 </svg>
