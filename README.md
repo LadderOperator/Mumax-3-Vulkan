@@ -131,8 +131,12 @@ Same-host CUDA sweep data: `bench/rtx2060-cuda-same-host.txt`.
 - **Academic use: judge the accuracy yourself.** For papers or theses, it is your job to
   decide whether the numerical accuracy is adequate. Where it matters, cross-check against
   CUDA, analytics or known benchmarks before publishing conclusions.
-- **No warranty.** Provided "as is" under GNU GPL v3 (see [LICENSE](LICENSE)), without
-  warranty of any kind. Verify your outputs.
+- **No warranty; hobby project.** This fork is a personal interest project, not a
+  supported product. The author does not commit to maintaining it, answering issues,
+  reviewing merge requests, or providing updates and fixes. It is provided "as is" under
+  GNU GPL v3 (see [LICENSE](LICENSE)), **without warranty of any kind**, express or
+  implied, including but not limited to merchantability, fitness for a particular
+  purpose, and non-infringement. Use at your own risk and verify outputs yourself.
 
 ## AI usage disclosure
 
