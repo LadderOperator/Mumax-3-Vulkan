@@ -196,6 +196,7 @@ jobs:
               'ADDLIB /usr/lib/x86_64-linux-gnu/libSPIRV-Tools-opt.a' \
               'SAVE' \
               'END' | ar -M
+            ranlib libshaderc_combined.a
           )
 
           export VULKAN_INC=/usr/include
@@ -209,13 +210,17 @@ jobs:
           cat shim-build.log
           cp "$SHADERC_CI/lib/Release/libshaderc_combined.a" vkfft-shim/build/libshaderc_combined.a
           nm -g --defined-only vkfft-shim/build/libshaderc_combined.a | grep -q glslang_initialize_process
+          nm -g --defined-only vkfft-shim/build/libshaderc_combined.a | grep -q spvTextToBinary
 
       - name: Build mumax3
         run: |
           set -euo pipefail
           export CGO_ENABLED=1
           export CGO_CFLAGS="-I/usr/include"
-          export CGO_LDFLAGS="-L/usr/lib/x86_64-linux-gnu"
+          # Put the merged shaderc/glslang/SPIRV-Tools archive ahead of the
+          # distro /usr/lib path: otherwise the linker picks Ubuntu's
+          # libshaderc_combined.a (no SPIRV-Tools symbols) and fails.
+          export CGO_LDFLAGS="-L$PWD/vkfft-shim/build -L/usr/lib/x86_64-linux-gnu"
           COMMIT="$(git rev-parse --short HEAD)"
           SHIMID="$(git hash-object vkfft-shim/build/libvkfftshim.a)"
           if ! go build -tags vulkan \
