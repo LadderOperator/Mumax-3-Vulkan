@@ -1,0 +1,400 @@
+name: Build and release
+
+on:
+  push:
+    branches: [vulkan]
+    tags:
+      - 'v3.12-vulkan*'
+  pull_request:
+    branches: [vulkan]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-2022
+
+    env:
+      VCPKG_DISABLE_METRICS: "1"
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-cache,readwrite"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: false
+
+      - name: Cache vcpkg artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            vcpkg_installed
+            vcpkg-cache
+          key: ${{ runner.os }}-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+          restore-keys: |
+            ${{ runner.os }}-vcpkg-
+
+      - name: Configure MSVC and LLVM
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found at $vswhere" }
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if (-not $vs -or -not (Test-Path (Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'))) {
+            throw "Visual Studio with MSVC x64 tools and vcvars64.bat not found"
+          }
+          "VS_INSTALL_DIR=$vs" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          $llvmCandidates = @()
+          $llvmCandidates += Join-Path $vs 'VC\Tools\Llvm\x64\bin'
+          $llvmCandidates += 'C:\Program Files\LLVM\bin'
+          $llvmBin = $llvmCandidates | Where-Object {
+            (Test-Path (Join-Path $_ 'clang.exe')) -and (Test-Path (Join-Path $_ 'lld-link.exe'))
+          } | Select-Object -First 1
+          if (-not $llvmBin) {
+            choco install llvm --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "choco install llvm failed" }
+            $llvmBin = 'C:\Program Files\LLVM\bin'
+          }
+          if (-not (Test-Path (Join-Path $llvmBin 'clang.exe')) -or -not (Test-Path (Join-Path $llvmBin 'lld-link.exe'))) {
+            throw "clang.exe / lld-link.exe not found after LLVM setup"
+          }
+          $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & (Join-Path $llvmBin 'clang.exe') --version | Select-Object -First 1
+          & (Join-Path $llvmBin 'lld-link.exe') --version | Select-Object -First 1
+
+          $goRoot = (& go env GOROOT).Trim()
+          $goExe = Join-Path $goRoot 'bin\go.exe'
+          if (-not (Test-Path $goExe)) { throw "go.exe not found at $goExe" }
+          $vcpkgRoot = $env:VCPKG_ROOT
+          if (-not $vcpkgRoot) { $vcpkgRoot = 'C:\vcpkg' }
+          $props = @(
+            '<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">'
+            '  <PropertyGroup>'
+            "    <VcpkgRoot>$vcpkgRoot</VcpkgRoot>"
+            "    <VSInstallDir>$vs</VSInstallDir>"
+            "    <GoExe>$goExe</GoExe>"
+            '  </PropertyGroup>'
+            '</Project>'
+          ) -join "`n"
+          Set-Content -Path build.local.props -Value $props -Encoding utf8
+          Write-Host "build.local.props:"; Get-Content build.local.props
+
+      - name: Prepare vcpkg
+        shell: pwsh
+        run: |
+          $vcpkgRoot = $env:VCPKG_ROOT
+          if (-not $vcpkgRoot) { $vcpkgRoot = 'C:\vcpkg' }
+          $vcpkgExe = Join-Path $vcpkgRoot 'vcpkg.exe'
+          if (-not (Test-Path $vcpkgExe)) {
+            if (Test-Path $vcpkgRoot) { Remove-Item -Recurse -Force $vcpkgRoot }
+            git clone --depth 1 https://github.com/microsoft/vcpkg.git $vcpkgRoot
+            if ($LASTEXITCODE -ne 0) { throw "vcpkg clone failed" }
+            cmd /c "`"$vcpkgRoot\bootstrap-vcpkg.bat`" -disableMetrics"
+            if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
+          }
+          "VCPKG_ROOT=$vcpkgRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $env:VCPKG_ROOT = $vcpkgRoot
+          & $vcpkgExe integrate install
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg integrate install failed" }
+
+      - name: Install vcpkg dependencies
+        shell: pwsh
+        run: |
+          $vcpkgExe = Join-Path $env:VCPKG_ROOT 'vcpkg.exe'
+          & $vcpkgExe install --triplet x64-windows --clean-after-build
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed" }
+          if (-not (Test-Path 'vcpkg_installed\x64-windows\include\vulkan\vulkan.h')) {
+            throw "vcpkg manifest install incomplete: vulkan.h missing"
+          }
+          if (-not (Test-Path 'vcpkg_installed\x64-windows\lib\vulkan-1.lib')) {
+            throw "vcpkg manifest install incomplete: vulkan-1.lib missing"
+          }
+
+      - name: Build mumax3.exe
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          if (-not $msbuild) { throw "MSBuild.exe not found" }
+          & $msbuild build.proj /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path 'mumax3.exe')) { throw "mumax3.exe was not produced" }
+
+      - name: Package Windows build
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'vulkan-1.dll')) { throw "vulkan-1.dll was not produced" }
+          Compress-Archive -Path mumax3.exe,vulkan-1.dll -DestinationPath mumax3.12_windows_vulkan.zip -Force
+          Get-Item mumax3.exe,vulkan-1.dll,mumax3.12_windows_vulkan.zip | Format-Table Name,Length
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mumax3-windows-vulkan
+          path: |
+            mumax3.exe
+            vulkan-1.dll
+            mumax3.12_windows_vulkan.zip
+          if-no-files-found: error
+
+  linux:
+    name: Linux x86_64
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libvulkan-dev libshaderc-dev glslang-dev
+
+      - name: Build mumax3
+        run: |
+          set -euo pipefail
+          SHADERC_CI="$HOME/shaderc-ci"
+          mkdir -p "$SHADERC_CI/lib/Release" "$SHADERC_CI/include" "$SHADERC_CI/_deps/glslang-src/glslang"
+          ln -sf /usr/lib/x86_64-linux-gnu/libshaderc_combined.a "$SHADERC_CI/lib/Release/libshaderc_combined.a"
+          ln -sfn /usr/include/shaderc "$SHADERC_CI/include/shaderc"
+          ln -sfn /usr/include/glslang/Include "$SHADERC_CI/_deps/glslang-src/glslang/Include"
+
+          export VULKAN_INC=/usr/include
+          export VULKAN_LIB=/usr/lib/x86_64-linux-gnu
+          export SHADERC_DIR="$SHADERC_CI"
+          bash vkfft-shim/build.sh
+
+          export CGO_ENABLED=1
+          export CGO_CFLAGS="-I/usr/include"
+          export CGO_LDFLAGS="-L/usr/lib/x86_64-linux-gnu"
+          COMMIT="$(git rev-parse --short HEAD)"
+          SHIMID="$(git hash-object vkfft-shim/build/libvkfftshim.a)"
+          go build -tags vulkan \
+            -ldflags "-X main.commitHash=$COMMIT -X main.vkfftShimID=$SHIMID" \
+            -o mumax3 ./cmd/mumax3/
+
+          test -x mumax3
+          file mumax3
+          ldd mumax3 | head -40
+
+      - name: Package Linux build
+        run: |
+          set -euo pipefail
+          PKG="mumax3.12-linux-x86_64-vulkan"
+          rm -rf dist && mkdir -p "dist/$PKG"
+          cp mumax3 "dist/$PKG/mumax3"
+          printf '%s\n' \
+            "mumax3 v3.12 - Vulkan backend (experimental Linux x86_64 build)" \
+            "" \
+            "Run ./mumax3 as usual. Requires a Vulkan loader (libvulkan.so.1) from the GPU driver." \
+            "Built on Ubuntu 24.04 (glibc 2.39+)." \
+            "Unofficial hobby fork; provided as-is under GNU GPL v3 with no warranty." \
+            > "dist/$PKG/README.txt"
+          tar -C dist -czf mumax3.12_linux_x86_64_vulkan.tar.gz "$PKG"
+          ls -lh mumax3.12_linux_x86_64_vulkan.tar.gz
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mumax3-linux-vulkan
+          path: |
+            mumax3.12_linux_x86_64_vulkan.tar.gz
+          if-no-files-found: error
+
+  macos:
+    name: macOS arm64
+    runs-on: macos-15
+
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: false
+
+      - name: Install Vulkan and MoltenVK dependencies
+        run: |
+          set -euo pipefail
+          brew update --quiet || true
+          brew install vulkan-headers glslang shaderc vulkan-loader molten-vk
+          PREFIX="$(brew --prefix)"
+          if [ ! -e "$PREFIX/lib/libvulkan.dylib" ] && [ -e "$PREFIX/lib/libvulkan.1.dylib" ]; then
+            ln -s libvulkan.1.dylib "$PREFIX/lib/libvulkan.dylib"
+          fi
+          ls -lh "$PREFIX/lib/libvulkan.dylib" "$PREFIX/lib/libMoltenVK.dylib" "$PREFIX/lib/libshaderc_combined.a"
+
+      - name: Build mumax3
+        run: |
+          set -euo pipefail
+          export VULKAN_SDK="$(brew --prefix)"
+          echo "VULKAN_SDK=$VULKAN_SDK"
+          ./build-macos.sh
+          file mumax3
+          otool -L mumax3
+
+      - name: Package macOS build
+        run: |
+          set -euo pipefail
+          PREFIX="$(brew --prefix)"
+          PKG="mumax3.12-macos-arm64-vulkan"
+          rm -rf dist && mkdir -p "dist/$PKG"
+
+          cp mumax3 "dist/$PKG/mumax3.bin"
+          printf '%s\n' \
+            '#!/bin/sh' \
+            'DIR="$(cd "$(dirname "$0")" && pwd)"' \
+            'export VK_ICD_FILENAMES="$DIR/MoltenVK_icd.json"' \
+            'exec "$DIR/mumax3.bin" "$@"' \
+            > "dist/$PKG/mumax3"
+          chmod +x "dist/$PKG/mumax3" "dist/$PKG/mumax3.bin"
+
+          if [ -e "$PREFIX/lib/libvulkan.1.dylib" ]; then
+            cp -L "$PREFIX/lib/libvulkan.1.dylib" "dist/$PKG/libvulkan.1.dylib"
+          else
+            cp -L "$PREFIX/lib/libvulkan.dylib" "dist/$PKG/libvulkan.1.dylib"
+          fi
+          ln -sf libvulkan.1.dylib "dist/$PKG/libvulkan.dylib"
+          cp -L "$PREFIX/lib/libMoltenVK.dylib" "dist/$PKG/libMoltenVK.dylib"
+
+          if [ -f "$PREFIX/etc/vulkan/icd.d/MoltenVK_icd.json" ]; then
+            cp "$PREFIX/etc/vulkan/icd.d/MoltenVK_icd.json" "dist/$PKG/MoltenVK_icd.json"
+          else
+            printf '%s\n' '{"file_format_version":"1.0.0","ICD":{"library_path":"./libMoltenVK.dylib","api_version":"1.2.0"}}' > "dist/$PKG/MoltenVK_icd.json"
+          fi
+          python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["ICD"]["library_path"]="./libMoltenVK.dylib"; json.dump(d, open(p,"w"), indent=2)' "dist/$PKG/MoltenVK_icd.json"
+
+          install_name_tool -add_rpath @executable_path "dist/$PKG/mumax3.bin" 2>/dev/null || true
+          otool -L "dist/$PKG/mumax3.bin" | awk '/libvulkan|libMoltenVK/ {print $1}' | while IFS= read -r dep; do
+            case "$dep" in
+              @rpath/*|@executable_path/*) ;;
+              *) install_name_tool -change "$dep" "@rpath/$(basename "$dep")" "dist/$PKG/mumax3.bin" ;;
+            esac
+          done
+          codesign --force --sign - "dist/$PKG/mumax3.bin" || true
+
+          printf '%s\n' \
+            "mumax3 v3.12 - Vulkan backend (experimental macOS arm64 build)" \
+            "" \
+            "Run ./mumax3 (launcher sets VK_ICD_FILENAMES and execs mumax3.bin)." \
+            "Bundled: libvulkan.1.dylib, libMoltenVK.dylib, MoltenVK_icd.json." \
+            "Unofficial hobby fork; provided as-is under GNU GPL v3 with no warranty." \
+            > "dist/$PKG/README.txt"
+
+          echo "=== packaged binary ==="
+          otool -L "dist/$PKG/mumax3.bin"
+          file "dist/$PKG/mumax3.bin" "dist/$PKG/libvulkan.1.dylib" "dist/$PKG/libMoltenVK.dylib"
+          tar -C dist -czf mumax3.12_macos_arm64_vulkan.tar.gz "$PKG"
+          ls -lh mumax3.12_macos_arm64_vulkan.tar.gz
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mumax3-macos-vulkan
+          path: |
+            mumax3.12_macos_arm64_vulkan.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: mumax3-windows-vulkan
+          path: release-assets/windows
+
+      - name: Download Linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: mumax3-linux-vulkan
+          path: release-assets/linux
+
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: mumax3-macos-vulkan
+          path: release-assets/macos
+
+      - name: List release assets
+        run: find release-assets -type f -maxdepth 2 -ls
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "mumax³ v3.12 — Vulkan backend (Windows / Linux / macOS, experimental)"
+          body: |
+            Unofficial experimental multi-platform builds of mumax³ v3.12 with a Vulkan compute
+            backend. The original CUDA backend is unchanged and still the default build; the
+            Vulkan backend lets mumax³ run without the NVIDIA CUDA toolkit.
+
+            The Vulkan port has been tested on AMD unified-memory APUs (Radeon 8060S), Intel
+            integrated GPUs (UHD Graphics 730 / 770 and Arc 140T), Apple Silicon (Apple M4 via
+            MoltenVK), and discrete NVIDIA GPUs.
+
+            ### What's included
+
+            - **Windows x64** (`mumax3.12_windows_vulkan.zip`): `mumax3.exe` + bundled `vulkan-1.dll`
+            - **Linux x86_64** (`mumax3.12_linux_x86_64_vulkan.tar.gz`): `mumax3` (+ README)
+            - **macOS arm64** (`mumax3.12_macos_arm64_vulkan.tar.gz`): `mumax3` launcher,
+              `mumax3.bin`, bundled `libvulkan` / `libMoltenVK` dylibs and `MoltenVK_icd.json`
+
+            ### Highlights
+
+            - Cross-vendor Vulkan backend for discrete GPUs, integrated/APU graphics, and Apple Silicon.
+            - Faster command submission: batched GPU work, cached descriptor sets, and VkFFT recorded
+              directly into the shared command buffer.
+            - Lower host memory peaks: cached demag kernels are streamed on demand; on Intel UHD
+              Graphics 730, 8192×8192 peak working set dropped from ~23.9 GB to ~13.6 GB.
+            - Faster demagnetization FFT: in-place padded FFT buffers and dynamic reduction grids.
+            - Benchmarks (2048×2048, `bench/bench.mx3`):
+              - RTX 2060 Vulkan: **2.52×10⁸ cells·evals/s** (33rd / 60, near GTX 1660 Ti class)
+              - Intel Arc 140T Vulkan: **9.59×10⁷** (51st / 60)
+              - Intel UHD Graphics 730 Vulkan: **3.14×10⁷**
+            - Validation: **173 / 177** `.mx3` scripts pass on Windows/Linux and **174 / 177** on
+              macOS (Apple M4 / MoltenVK), plus **5 / 5** `.go` tests. The remaining cases sit at
+              the float32/RNG tolerance boundary.
+
+            ### Notes
+
+            - Experimental, unofficial fork. Not bit-identical to CUDA (float32 operation order and
+              RNG differ).
+            - Linux build requires a Vulkan loader (`libvulkan.so.1`) from the GPU driver and
+              glibc 2.39+.
+            - Personal hobby project; provided “as is” under GNU GPL v3, with no warranty or
+              maintenance commitment.
+            - Full details, benchmark data and known limitations are in the README.
+          files: |
+            release-assets/windows/mumax3.12_windows_vulkan.zip
+            release-assets/linux/mumax3.12_linux_x86_64_vulkan.tar.gz
+            release-assets/macos/mumax3.12_macos_arm64_vulkan.tar.gz

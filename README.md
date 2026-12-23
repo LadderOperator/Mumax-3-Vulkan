@@ -2,9 +2,10 @@
 
 # mumax³ · Vulkan backend
 
-This fork adds a Vulkan compute backend to [mumax³](https://mumax.github.io) v3.12. It runs
-mumax³ on any Vulkan 1.1+ GPU — AMD, Intel and other vendors, integrated or discrete —
-without the NVIDIA CUDA toolkit.
+This fork adds a Vulkan compute backend to [mumax³](https://mumax.github.io) v3.12. The
+backend has been ported to and tested on AMD unified-memory APUs (Radeon 8060S), Intel
+integrated GPUs (UHD Graphics 730 / 770 and Arc 140T), and Apple Silicon (Apple M4 via
+MoltenVK), alongside discrete NVIDIA GPUs — all without the NVIDIA CUDA toolkit.
 
 ## Relationship to the original mumax³
 
@@ -24,7 +25,8 @@ and CUDA code paths are untouched.
 
 ## Why a Vulkan backend?
 
-- Runs on AMD, Intel and other Vulkan GPUs, not just NVIDIA.
+- Runs across AMD unified-memory APUs, Intel integrated GPUs, Apple Silicon (via MoltenVK),
+  and discrete NVIDIA / other Vulkan GPUs.
 - No CUDA toolkit: at runtime it needs only a Vulkan loader (part of any modern GPU
   driver). Shaders are compiled from GLSL to SPIR-V at start-up via `shaderc`.
 - Same mumax³: same scripts, same physics, same output. Only the GPU compute layer
@@ -48,9 +50,12 @@ staging copy) at runtime.
 ## Download
 
 - **Release page**: [v3.12-vulkan (EXPERIMENTAL)](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/tag/v3.12-vulkan)
-- **Windows binary** (`mumax3.exe` + `vulkan-1.dll`): [mumax3.12_windows_vulkan.zip](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/download/v3.12-vulkan/mumax3.12_windows_vulkan.zip)
+- **Windows x64** (`mumax3.exe` + `vulkan-1.dll`): [mumax3.12_windows_vulkan.zip](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/download/v3.12-vulkan/mumax3.12_windows_vulkan.zip)
+- **Linux x86_64**: [mumax3.12_linux_x86_64_vulkan.tar.gz](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/download/v3.12-vulkan/mumax3.12_linux_x86_64_vulkan.tar.gz)
+- **macOS arm64** (bundled MoltenVK runtime): [mumax3.12_macos_arm64_vulkan.tar.gz](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/download/v3.12-vulkan/mumax3.12_macos_arm64_vulkan.tar.gz)
 
-Linux builds from source for now; see [Building](#building).
+Prebuilt binaries are attached to each GitHub Release; build-from-source instructions
+are in [Building](#building).
 
 ## Status
 
