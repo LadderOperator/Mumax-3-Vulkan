@@ -2,6 +2,8 @@
 
 # mumax³ · Vulkan backend
 
+[![Build and release](https://github.com/LadderOperator/Mumax-3-Vulkan/actions/workflows/build-release.yml/badge.svg?branch=vulkan)](https://github.com/LadderOperator/Mumax-3-Vulkan/actions/workflows/build-release.yml)
+
 This fork adds a Vulkan compute backend to [mumax³](https://mumax.github.io) v3.12. The
 backend has been ported to and tested on AMD unified-memory APUs (Radeon 8060S), Intel
 integrated GPUs (UHD Graphics 730 / 770 and Arc 140T), and Apple Silicon (Apple M4 via
@@ -54,8 +56,10 @@ staging copy) at runtime.
 - **Linux x86_64**: [mumax3.12_linux_x86_64_vulkan.tar.gz](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/download/v3.12-vulkan/mumax3.12_linux_x86_64_vulkan.tar.gz)
 - **macOS arm64** (bundled MoltenVK runtime): [mumax3.12_macos_arm64_vulkan.tar.gz](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/download/v3.12-vulkan/mumax3.12_macos_arm64_vulkan.tar.gz)
 
-Prebuilt binaries are attached to each GitHub Release; build-from-source instructions
-are in [Building](#building).
+Prebuilt Windows x64, Linux x86_64, and macOS arm64 binaries are built and attached
+automatically by GitHub Actions when a `v3.12-vulkan*` tag is pushed. The Linux binary
+requires a Vulkan loader (`libvulkan.so.1`) from the GPU driver and glibc 2.39+.
+Build-from-source instructions are in [Building](#building).
 
 ## Status
 
