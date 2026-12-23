@@ -207,6 +207,8 @@ func getOSInfo() string {
 		return "Windows OS"
 	case "linux":
 		return getLinuxOSInfo()
+	case "darwin":
+		return getDarwinOSInfo()
 	// Add more cases for other operating systems if needed
 	default:
 		return fmt.Sprintf("Unknown OS: %s", runtime.GOOS)
@@ -245,6 +247,8 @@ func getCPUInfo() string {
 		return getWindowsCPUInfo()
 	case "linux":
 		return getLinuxCPUInfo()
+	case "darwin":
+		return getDarwinCPUInfo()
 	// Add more cases for other operating systems if needed
 	default:
 		return fmt.Sprintf("CPU info: Unknown OS: %s", runtime.GOOS)
@@ -254,7 +258,8 @@ func getCPUInfo() string {
 // getWindowsCPUInfo lives in cpuinfo_windows.go: it reads the CPU model and
 // nominal clock from the registry, because the old wmic-based implementation
 // broke on Windows 11 24H2+, which no longer ships wmic. A non-Windows stub
-// lives in cpuinfo_other.go.
+// lives in cpuinfo_other.go. getDarwinCPUInfo / getDarwinOSInfo live in
+// cpuinfo_darwin.go (sysctl); cpuinfo_nodarwin.go holds the non-macOS stubs.
 
 func getLinuxCPUInfo() string {
 	file, err := os.Open("/proc/cpuinfo")

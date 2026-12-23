@@ -54,14 +54,16 @@ Linux builds from source for now; see [Building](#building).
 
 ## Status
 
-- Self-verifying script suite: **173 / 177** `.mx3` scripts pass, plus **5 / 5** `.go` tests
-  (`antenna`, `custom_anisotropy`, `shifted`, `standardproblem4`, `thermometer`). The four
-  remaining failures (`cubic_full`, `dmibulksymm1D`, `repeat`, `rk4temperature`) sit at
-  the float32/RNG tolerance boundary against CUDA-derived reference values. They are not
-  correctness defects.
+- Self-verifying script suite: **173 / 177** `.mx3` scripts pass on Windows/Linux and
+  **174 / 177** on macOS (Apple M4 / MoltenVK), plus **5 / 5** `.go` tests (`antenna`,
+  `custom_anisotropy`, `shifted`, `standardproblem4`, `thermometer`). Across platforms the
+  remaining failures sit at the float32/RNG tolerance boundary against CUDA-derived
+  reference values (`cubic_full`, `dmibulksymm1D`, `gammaLL`, `repeat`,
+  `rk4temperature`; which subset fails depends on the device). They are not correctness
+  defects.
 - Tested on Windows with an NVIDIA RTX 2060 (discrete, staged) and an Intel UHD Graphics 730
-  (integrated, mapped), and on Linux with an AMD Ryzen AI Max+ / Radeon 8060S APU
-  (integrated, RADV).
+  (integrated, mapped), on Linux with an AMD Ryzen AI Max+ / Radeon 8060S APU
+  (integrated, RADV), and on macOS with an Apple M4 (integrated, MoltenVK).
 
 ### Benchmark position
 
@@ -78,27 +80,32 @@ values in `bench/gpus.txt`.
 | 44 | Quadro M5000 | 1.421e8 |
 | **45** | **Radeon 8060S (Vulkan APU)** | **1.384e8** |
 | 46 | GTX 980 | 1.322e8 |
-| 50 | GTX 1650 (mobile) | 9.754e7 |
-| **51** | **Intel Arc 140T (Vulkan APU)** | **9.593e7** |
-| 52 | RTX 2050 (mobile) | 8.490e7 |
-| **56** | **Intel UHD Graphics 770 (Vulkan APU)** | **3.574e7** |
-| 57 | MX150 | 3.497e7 |
-| 58 | MX250 | 3.487e7 |
-| **59** | **Intel UHD Graphics 730 (Vulkan APU)** | **3.143e7** |
-| 60 | 940MX | 2.658e7 |
+| 49 | GTX 970 | 1.206e8 |
+| **50** | **Apple M4 (Vulkan APU, MoltenVK)** | **1.006e8** |
+| 51 | GTX 1650 (mobile) | 9.754e7 |
+| **52** | **Intel Arc 140T (Vulkan APU)** | **9.593e7** |
+| 53 | RTX 2050 (mobile) | 8.490e7 |
+| **57** | **Intel UHD Graphics 770 (Vulkan APU)** | **3.574e7** |
+| 58 | MX150 | 3.497e7 |
+| 59 | MX250 | 3.487e7 |
+| **60** | **Intel UHD Graphics 730 (Vulkan APU)** | **3.143e7** |
+| 61 | 940MX | 2.658e7 |
 
-In words: RTX 2060 Vulkan lands **33rd / 60**, between the GTX TITAN X (Pascal) (32nd,
+In words: RTX 2060 Vulkan lands **33rd / 61**, between the GTX TITAN X (Pascal) (32nd,
 2.748e8) and the GTX 1660 Ti (34th, 2.474e8) — GTX 1660 Ti class, rather than the
 GTX 1080 / GTX 1070 range. This is the **first Vulkan entry to reach the middle of the
-60-entry leaderboard**, a milestone worth noting for a cross-vendor backend. Radeon
-8060S is 45th (GTX 980 / Quadro M5000 range). Intel Arc 140T is 51st (GTX 1650 /
-RTX 2050 mobile range). The two integrated GPUs — UHD 770 at 56th and UHD 730 at 59th — land in the MX150 / MX250
-range. This table mixes vendors and backends; it is a rough reference, not a CUDA parity
-test.
+61-entry leaderboard**, a milestone worth noting for a cross-vendor backend. Radeon
+8060S is 45th (GTX 980 / Quadro M5000 range). Apple M4 via MoltenVK is 50th (between
+the GTX 970 and the GTX 1650 mobile), a solid result for an integrated GPU on a 16 GB
+unified-memory desktop. Intel Arc 140T is 52nd (GTX 1650 / RTX 2050 mobile range).
+The two Intel integrated GPUs — UHD 770 at 57th and UHD 730 at 60th — land in the
+MX150 / MX250 range. This table mixes vendors and backends; it is a rough reference, not
+a CUDA parity test.
 
 ### Scaling and CUDA comparison
 
-Full 32²–8192² sweeps for the Vulkan devices live in `bench/gpus/`:
+Full 32²–8192² sweeps for the Vulkan devices live in `bench/gpus/`. The chart is
+generated from those files by `python3 bench/plot_vulkan_scaling.py`:
 
 ![Vulkan devices grid scaling](bench/vulkan-scaling.svg)
 
@@ -122,6 +129,11 @@ Numbers worth remembering:
   plan-A/B optimisations lift it from 5.774e7 / 1.190e7, and the 8192² tier now
   completes without system-memory paging (pagefile peak 0 MB vs 2.65 GB before).
 - Radeon 8060S: 1.421e8 mapped / 1.500e8 staged at 4096², 1.127e8 / 1.251e8 at 8192².
+- Apple M4 (MoltenVK): 1.006e8 at 2048², 1.007e8 at 512², 8.415e7 at 4096², 6.628e7 at
+  8192². On this 16 GB unified-memory machine the full 32²–8192² sweep completes:
+  memory grows linearly with cell count — Vulkan pool 0.41 GiB at 2048², 1.64 GiB at
+  4096², 6.56 GiB at 8192²; mapped-policy process RSS peaks at 1.74 GB (4096²) and
+  6.89 GiB (8192²), with ~2 GB swap in use during the ~4 minute 8192² run.
 
 Same-host CUDA sweep data: `bench/rtx2060-cuda-same-host.txt`.
 
@@ -167,14 +179,16 @@ the limitations above and should be verified independently.
 
 - **Go** 1.22.4+ (`go.mod`). Windows MSVC cgo needs **Go ≥ 1.26**; **1.27+** recommended
   (avoids the `-mthreads` issue with clang).
-- **C/C++ toolchain for cgo**: Linux `gcc`/`g++`; Windows MSVC (VS 2022 Build Tools) with
-  the **LLVM (clang) component**.
-- **Vulkan loader + headers**: `libvulkan.so` / `vulkan-1.dll` + import library and
-  `vulkan/vulkan.h`. From the GPU driver, the [Vulkan SDK](https://vulkan.lunarg.com/), or
-  the vcpkg `vulkan` port on Windows.
+- **C/C++ toolchain for cgo**: Linux `gcc`/`g++`; macOS `clang`/`clang++` (Command Line
+  Tools); Windows MSVC (VS 2022 Build Tools) with the **LLVM (clang) component**.
+- **Vulkan loader + headers**: `libvulkan.so` / `libvulkan.dylib` + `libMoltenVK.dylib` /
+  `vulkan-1.dll` + import library and `vulkan/vulkan.h`. From the GPU driver, the
+  [Vulkan SDK](https://vulkan.lunarg.com/) (on macOS the SDK is the standard source and
+  packages MoltenVK), or the vcpkg `vulkan` port on Windows.
 - **shaderc** for GLSL → SPIR-V (`shaderc_combined`): pre-built from
-  [shaderc releases](https://github.com/google/shaderc/releases), build from source, or
-  install through vcpkg on Windows.
+  [shaderc releases](https://github.com/google/shaderc/releases), build from source,
+  install through vcpkg on Windows, or use the LunarG macOS SDK's
+  `libshaderc_combined.a`.
 - **C++17 compiler** for the VkFFT shim (same toolchain as cgo).
 
 ### Build tags and linker switches
@@ -186,10 +200,13 @@ the limitations above and should be verified independently.
 | `-ldflags "-X main.commitHash=<hash>"` | Stamps the git commit into the banner's `commit hash:` line (`build.proj` does this). |
 | `-ldflags "-X main.vkfftShimID=<hash>"` | Content hash of the shim library. Go's build cache ignores `-l` libraries, so this forces a relink when only the shim changes (`build.proj` hashes it with `git hash-object`). |
 
-Per-OS linker flags live in `vulkan/cgo_unix.go` and `vulkan/cgo_windows.go`. The same
-`-tags vulkan` build works on both once the library paths match the platform.
+Per-OS linker flags live in `vulkan/cgo_unix.go`, `vulkan/cgo_darwin.go` and
+`vulkan/cgo_windows.go`. The same `-tags vulkan` build works on all three once the
+library paths match the platform.
 
 ### Linux (or any Unix): build from source
+
+(On macOS use `build-macos.sh` instead; see the next section.)
 
 Build the VkFFT shim first:
 
@@ -212,6 +229,66 @@ Cgo links portable names (`-lvulkan -lshaderc_combined -lvkfftshim`); only
 outside the default search path, pass `CGO_CFLAGS=-I<prefix>/include` and
 `CGO_LDFLAGS=-L<prefix>/lib` rather than editing source. Note that `build.sh` defaults
 point at a developer's local install tree — always set the three variables explicitly.
+
+### macOS (MoltenVK, Apple Silicon or Intel)
+
+The Vulkan backend runs on top of MoltenVK. A one-shot script drives the build:
+
+```bash
+./build-macos.sh        # shim + go build -tags vulkan -> ./mumax3
+```
+
+It needs a macOS Vulkan SDK prefix containing `include/vulkan/vulkan.h`,
+`include/glslang/Include/glslang_c_interface.h`, `lib/libshaderc_combined.a`,
+`lib/libvulkan.dylib` and `lib/libMoltenVK.dylib`. Prefix resolution: `$VULKAN_SDK`
+(either the SDK version directory or its `macOS/` subdirectory), then the newest
+`~/VulkanSDK/*/macOS`, then `/opt/homebrew`, then `/usr/local`. `GO=/path/to/go`,
+`CXX=clang++` and `OUT=mumax3` override the defaults.
+
+The [LunarG Vulkan SDK for macOS](https://vulkan.lunarg.com/sdk/home#mac) provides all of
+these in one package. It can be installed per-user without admin rights:
+
+```bash
+# The download is a Qt installer app; run it headlessly into your home directory.
+./vulkansdk-macOS-<version>.app/Contents/MacOS/vulkansdk-macOS-<version> \
+    --root "$HOME/VulkanSDK/<version>" \
+    install --accept-licenses --default-answer --confirm-command
+# Add the MoltenVK component (libMoltenVK.dylib + MoltenVK_icd.json):
+"$HOME/VulkanSDK/<version>/MaintenanceTool.app/Contents/MacOS/MaintenanceTool" \
+    install com.lunarg.vulkan.moltenvk \
+    --accept-licenses --default-answer --confirm-command
+export VULKAN_SDK="$HOME/VulkanSDK/<version>/macOS"   # optional, auto-detected
+```
+
+Manual build equivalent:
+
+```bash
+VULKAN_SDK=/path/to/sdk bash vkfft-shim/build-macos.sh   # -> vkfft-shim/build/libvkfftshim.a
+export CGO_CFLAGS="-I$VULKAN_SDK/include"
+export CGO_LDFLAGS="-L$VULKAN_SDK/lib -Wl,-rpath,$VULKAN_SDK/lib"
+go build -tags vulkan -o mumax3 ./cmd/mumax3/
+```
+
+`vulkan/cgo_darwin.go` supplies the ld64 link flags (`-lvkfftshim -lshaderc_combined
+-lvulkan -lc++`): ld64 needs no `--start-group` and macOS has no `-ldl` / `libstdc++`.
+The `-rpath` lets the binary find `libvulkan.1.dylib`.
+
+At runtime the Vulkan loader must find MoltenVK's ICD manifest. Either point at the
+SDK's manifest:
+
+```bash
+export VK_ICD_FILENAMES="$VULKAN_SDK/share/vulkan/icd.d/MoltenVK_icd.json"
+```
+
+or install a user-level manifest at `~/.local/share/vulkan/icd.d/MoltenVK_icd.json`:
+copy the SDK's `MoltenVK_icd.json` there and change `library_path` from its relative
+default to the absolute path of `libMoltenVK.dylib`. Then `./mumax3 -v` works without
+environment variables.
+
+Notes: MoltenVK translates to Metal, so throughput and float32/RNG results differ from
+CUDA/other Vulkan drivers (see Status). The banner's `Vulkan API` shows 1.0 because
+`vkCreateInstance` is called without an explicit `apiVersion`; that is harmless on
+MoltenVK. Verified on an Apple M4 (16 GB): 174 / 177 `.mx3` + 5 / 5 `.go` tests pass.
 
 ### Windows (MSVC + vcpkg + MSBuild)
 

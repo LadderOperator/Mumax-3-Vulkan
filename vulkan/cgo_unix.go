@@ -1,4 +1,4 @@
-//go:build vulkan && !windows
+//go:build vulkan && !windows && !darwin
 
 // Unix (Linux/macOS) cgo link flags for the Vulkan backend.
 //

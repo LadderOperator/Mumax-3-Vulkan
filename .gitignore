@@ -33,7 +33,9 @@ mumax3.*linux*cuda*
 # --- generated docs / binaries (tracked-once exceptions live in the repo) ---
 doc/doc.exe
 bench/bench.exe
+bench/bench
 bench/gpus_[0-9]*.txt
+bench/gpus.svg
 
 # --- Windows/MSBuild + vcpkg Vulkan-backend build artifacts ---
 obj/
