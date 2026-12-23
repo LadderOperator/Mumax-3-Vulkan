@@ -223,6 +223,9 @@ jobs:
             -o mumax3 ./cmd/mumax3/ > go-build.log 2>&1; then
             cat go-build.log
             { echo "### Linux go build failed"; echo '```'; tail -n 160 go-build.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::$line"
+            done < <(tail -n 40 go-build.log)
             exit 1
           fi
           cat go-build.log
