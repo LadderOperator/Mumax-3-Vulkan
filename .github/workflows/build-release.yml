@@ -174,14 +174,35 @@ jobs:
           set -euo pipefail
           SHADERC_CI="$HOME/shaderc-ci"
           mkdir -p "$SHADERC_CI/lib/Release" "$SHADERC_CI/include" "$SHADERC_CI/_deps/glslang-src/glslang"
-          ln -sf /usr/lib/x86_64-linux-gnu/libshaderc_combined.a "$SHADERC_CI/lib/Release/libshaderc_combined.a"
           ln -sfn /usr/include/shaderc "$SHADERC_CI/include/shaderc"
           ln -sfn /usr/include/glslang/Include "$SHADERC_CI/_deps/glslang-src/glslang/Include"
+
+          # Ubuntu's libshaderc_combined.a contains shaderc/shaderc_util but not
+          # glslang or SPIRV-Tools; merge the distro static archives into a
+          # self-contained combined archive and put it in the cgo search path.
+          rm -f "$SHADERC_CI/lib/Release/libshaderc_combined.a"
+          (
+            cd "$SHADERC_CI/lib/Release"
+            printf '%s\n' \
+              'CREATE libshaderc_combined.a' \
+              'ADDLIB /usr/lib/x86_64-linux-gnu/libshaderc_combined.a' \
+              'ADDLIB /usr/lib/x86_64-linux-gnu/libglslang.a' \
+              'ADDLIB /usr/lib/x86_64-linux-gnu/libMachineIndependent.a' \
+              'ADDLIB /usr/lib/x86_64-linux-gnu/libOSDependent.a' \
+              'ADDLIB /usr/lib/x86_64-linux-gnu/libSPIRV.a' \
+              'ADDLIB /usr/lib/x86_64-linux-gnu/libGenericCodeGen.a' \
+              'ADDLIB /usr/lib/x86_64-linux-gnu/libglslang-default-resource-limits.a' \
+              'ADDLIB /usr/lib/x86_64-linux-gnu/libSPIRV-Tools.a' \
+              'ADDLIB /usr/lib/x86_64-linux-gnu/libSPIRV-Tools-opt.a' \
+              'SAVE' \
+              'END' | ar -M
+          )
 
           export VULKAN_INC=/usr/include
           export VULKAN_LIB=/usr/lib/x86_64-linux-gnu
           export SHADERC_DIR="$SHADERC_CI"
           bash vkfft-shim/build.sh
+          cp "$SHADERC_CI/lib/Release/libshaderc_combined.a" vkfft-shim/build/libshaderc_combined.a
 
           export CGO_ENABLED=1
           export CGO_CFLAGS="-I/usr/include"
