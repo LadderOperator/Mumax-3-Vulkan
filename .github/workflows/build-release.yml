@@ -169,7 +169,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential libvulkan-dev libshaderc-dev glslang-dev
 
-      - name: Build mumax3
+      - name: Build Vulkan shim
         run: |
           set -euo pipefail
           SHADERC_CI="$HOME/shaderc-ci"
@@ -201,21 +201,34 @@ jobs:
           export VULKAN_INC=/usr/include
           export VULKAN_LIB=/usr/lib/x86_64-linux-gnu
           export SHADERC_DIR="$SHADERC_CI"
-          bash vkfft-shim/build.sh
+          if ! bash vkfft-shim/build.sh > shim-build.log 2>&1; then
+            cat shim-build.log
+            { echo "### Linux shim build failed"; echo '```'; tail -n 120 shim-build.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          cat shim-build.log
           cp "$SHADERC_CI/lib/Release/libshaderc_combined.a" vkfft-shim/build/libshaderc_combined.a
+          nm -g --defined-only vkfft-shim/build/libshaderc_combined.a | grep -q glslang_initialize_process
 
+      - name: Build mumax3
+        run: |
+          set -euo pipefail
           export CGO_ENABLED=1
           export CGO_CFLAGS="-I/usr/include"
           export CGO_LDFLAGS="-L/usr/lib/x86_64-linux-gnu"
           COMMIT="$(git rev-parse --short HEAD)"
           SHIMID="$(git hash-object vkfft-shim/build/libvkfftshim.a)"
-          go build -tags vulkan \
+          if ! go build -tags vulkan \
             -ldflags "-X main.commitHash=$COMMIT -X main.vkfftShimID=$SHIMID" \
-            -o mumax3 ./cmd/mumax3/
-
+            -o mumax3 ./cmd/mumax3/ > go-build.log 2>&1; then
+            cat go-build.log
+            { echo "### Linux go build failed"; echo '```'; tail -n 160 go-build.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          cat go-build.log
           test -x mumax3
           file mumax3
-          ldd mumax3 | head -40
+          ldd mumax3 || true
 
       - name: Package Linux build
         run: |
