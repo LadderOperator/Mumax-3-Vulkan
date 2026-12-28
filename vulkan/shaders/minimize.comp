@@ -33,9 +33,20 @@ void main() {
     vec3 m0 = vec3(m0x[i], m0y[i], m0z[i]);
     vec3 t = vec3(tx[i], ty[i], tz[i]);
 
-    float t2 = pc.dt * pc.dt * dot(t, t);
-    vec3 result = (4.0 - t2) * m0 + 4.0 * pc.dt * t;
-    float divisor = 4.0 + t2;
+    // Match CUDA minimize PTX operation order (FMA contraction):
+    //   dot = fma(tz,tz, fma(tx,tx, ty*ty)); t2 = (dt*dt)*dot;
+    //   result = fma(4*dt, t, (4-t2)*m0); divisor = t2 + 4.
+    float tyy = t.y * t.y;
+    float dot_t = fma(t.z, t.z, fma(t.x, t.x, tyy));
+    float dt2 = pc.dt * pc.dt;
+    float t2 = dt2 * dot_t;
+    float c = 4.0 - t2;
+    float fourdt = 4.0 * pc.dt;
+    vec3 result = vec3(
+        fma(fourdt, t.x, c * m0.x),
+        fma(fourdt, t.y, c * m0.y),
+        fma(fourdt, t.z, c * m0.z));
+    float divisor = t2 + 4.0;
 
     mx[i] = divCR(result.x, divisor);
     my[i] = divCR(result.y, divisor);

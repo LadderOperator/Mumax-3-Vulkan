@@ -23,17 +23,35 @@ const shaderPrelude = `
 // approximation (e.g. Intel returns 1.0 for 1.0/0.99999994), while CUDA divides
 // with exact rounding. Compare the quotient with its float neighbours using the
 // exact residual a - b*q (fma) and pick the closest.
+float nextUp(float x) {
+    uint u = floatBitsToUint(x);
+    if ((u & 0x80000000u) == 0u) return uintBitsToFloat(u + 1u);
+    return uintBitsToFloat(u - 1u);
+}
+float nextDown(float x) {
+    uint u = floatBitsToUint(x);
+    if ((u & 0x80000000u) == 0u) return uintBitsToFloat(u - 1u);
+    return uintBitsToFloat(u + 1u);
+}
 float divCR(float a, float b) {
-    float q = a / b;
     if (b == 0.0) return 0.0;
-    uint qb = floatBitsToUint(q);
-    float q0 = uintBitsToFloat(qb - 1u);
-    float q1 = uintBitsToFloat(qb + 1u);
-    float r  = fma(-b, q,  a);
-    float r0 = fma(-b, q0, a);
-    float r1 = fma(-b, q1, a);
-    if (abs(r0) < abs(r) || (abs(r0) == abs(r) && r < 0.0)) q = q0;
-    else if (abs(r1) < abs(r) || (abs(r1) == abs(r) && r > 0.0)) q = q1;
+    float q = a / b;
+    // The hardware division may be off by up to a couple of ULPs. Step q
+    // toward the exact quotient using the FMA residual, up to a few ULPs;
+    // ties round to even.
+    for (int i = 0; i < 4; i++) {
+        float r = fma(-b, q, a);
+        if (r == 0.0) break;
+        bool up = (r > 0.0) == (b > 0.0);
+        float qn = up ? nextUp(q) : nextDown(q);
+        float rn = fma(-b, qn, a);
+        float ar = abs(r), arn = abs(rn);
+        if (arn < ar || (arn == ar && (floatBitsToUint(qn) & 1u) == 0u && (floatBitsToUint(q) & 1u) != 0u)) {
+            q = qn;
+        } else {
+            break;
+        }
+    }
     return q;
 }
 `
