@@ -27,10 +27,10 @@ is selected with the Go build tag `vulkan`.
 
 ## Download
 
-- **Release page**: [v3.12-vulkan (EXPERIMENTAL)](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/tag/v3.12-vulkan)
-- **Windows x64** (`mumax3.exe` + `vulkan-1.dll`): [mumax3.12_windows_vulkan.zip](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/download/v3.12-vulkan/mumax3.12_windows_vulkan.zip)
-- **Linux x86_64**: [mumax3.12_linux_x86_64_vulkan.tar.gz](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/download/v3.12-vulkan/mumax3.12_linux_x86_64_vulkan.tar.gz)
-- **macOS arm64** (bundled MoltenVK runtime): [mumax3.12_macos_arm64_vulkan.tar.gz](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/download/v3.12-vulkan/mumax3.12_macos_arm64_vulkan.tar.gz)
+- **Release page**: [v3.12-vulkan2 (EXPERIMENTAL)](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/tag/v3.12-vulkan2)
+- **Windows x64** (`mumax3.exe` + `vulkan-1.dll`): [mumax3.12_windows_vulkan.zip](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/download/v3.12-vulkan2/mumax3.12_windows_vulkan.zip)
+- **Linux x86_64**: [mumax3.12_linux_x86_64_vulkan.tar.gz](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/download/v3.12-vulkan2/mumax3.12_linux_x86_64_vulkan.tar.gz)
+- **macOS arm64** (bundled MoltenVK runtime): [mumax3.12_macos_arm64_vulkan.tar.gz](https://github.com/LadderOperator/Mumax-3-Vulkan/releases/download/v3.12-vulkan2/mumax3.12_macos_arm64_vulkan.tar.gz)
 
 Built by GitHub Actions on `v3.12-vulkan*` tags. The Linux binary needs `libvulkan.so.1`
 from the GPU driver and glibc 2.39+.
@@ -129,10 +129,12 @@ msbuild build.proj
 
 - **Testing on non-NVIDIA systems.** Community alternative path, not a CUDA-equivalent
   product, not NVIDIA-endorsed.
-- **Not bit-identical to CUDA.** Floating-point operation order and the RNG stream differ
-  from cuFFT/cuRAND; a few upstream verification scripts sit at the tolerance boundary
-  for this reason (see [BENCHMARKS.md](BENCHMARKS.md)). Cross-check against CUDA or
-  analytics where accuracy matters.
+- **Not bit-identical to CUDA.** Shader division is aligned to CUDA's correctly-rounded
+  arithmetic (`divCR` in `vulkan/shaders.go`), but VkFFT vs cuFFT rounding, FMA choices
+  and the RNG stream (Philox vs cuRAND XORWOW) still differ. A few upstream verification
+  scripts sit at the tolerance boundary for this reason — currently `rk4temperature`
+  (RNG stream); see [BENCHMARKS.md](BENCHMARKS.md). Cross-check against CUDA or analytics
+  where accuracy matters.
 - **Academic use: judge the accuracy yourself.** You are responsible for deciding whether
   the numerical accuracy is adequate for your conclusions.
 - **No warranty; hobby project.** Personal interest project, not a supported product; no

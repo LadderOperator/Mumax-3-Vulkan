@@ -65,7 +65,7 @@ float amulMs(int i) {
 // inv_Msat
 float inv_Msat(int i) {
     float ms = amulMs(i);
-    return (ms == 0.0) ? 0.0 : 1.0 / ms;
+    return (ms == 0.0) ? 0.0 : divCR(1.0, ms);
 }
 
 void main() {

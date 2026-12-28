@@ -37,7 +37,7 @@ void main() {
     vec3 result = (4.0 - t2) * m0 + 4.0 * pc.dt * t;
     float divisor = 4.0 + t2;
 
-    mx[i] = result.x / divisor;
-    my[i] = result.y / divisor;
-    mz[i] = result.z / divisor;
+    mx[i] = divCR(result.x, divisor);
+    my[i] = divCR(result.y, divisor);
+    mz[i] = divCR(result.z, divisor);
 }

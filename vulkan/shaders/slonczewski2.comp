@@ -84,7 +84,8 @@ void main() {
         AMUL(pz_, pc.pz_mul, i, pc.PzNull));
 
     // normalized(): CUDA evaluates len(a) twice; hoisted here.
-    float veclen = (length(praw) != 0.0) ? 1.0 / length(praw) : 0.0;
+    float plen = length(praw);
+    float veclen = (plen != 0.0) ? divCR(1.0, plen) : 0.0;
     vec3 p = veclen * praw;
 
     float Ms           = AMUL(Ms_,        pc.Ms_mul,        i, pc.MsNull);
@@ -103,7 +104,7 @@ void main() {
         return;
     }
 
-    float beta    = pc.hbarOverQe * (J / (thickness * Ms));
+    float beta    = pc.hbarOverQe * divCR(J, thickness * Ms);
     float lambda2 = lambda * lambda;
     float epsilon = pol * lambda2 /
                     ((lambda2 + 1.0) + (lambda2 - 1.0) * dot(p, m));
@@ -111,7 +112,7 @@ void main() {
     float A = beta * epsilon;
     float B = beta * epsilonPrime;
 
-    float gilb     = 1.0 / (1.0 + alpha * alpha);
+    float gilb     = divCR(1.0, 1.0 + alpha * alpha);
     float mxpxmFac = gilb * (A + alpha * B);
     float pxmFac   = gilb * (B - alpha * A);
 

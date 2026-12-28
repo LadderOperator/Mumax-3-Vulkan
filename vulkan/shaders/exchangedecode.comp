@@ -83,9 +83,9 @@ void main() {
         i_ = idx(id.x, id.y, hclampz_(id.z + 1));
         avg += aLUT2d[symidx(int(r0), int(regAt(uint(i_))))];
 
-        avg /= 6.0;
+        avg = divCR(avg, 6.0);
     } else {
-        avg /= 4.0;
+        avg = divCR(avg, 4.0);
     }
 
     dst[I] = avg;

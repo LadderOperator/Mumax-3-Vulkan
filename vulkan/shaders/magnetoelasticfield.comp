@@ -52,7 +52,7 @@ layout(push_constant) uniform PC {
     ((isNull == 1u) ? (mul) : ((mul) * arr[i]))
 
 #define INV_MSAT(arr, mul, i, isNull) ( \
-    ((tmpMs = AMUL(arr, mul, i, isNull)) == 0.0) ? 0.0 : (1.0 / tmpMs))
+    ((tmpMs = AMUL(arr, mul, i, isNull)) == 0.0) ? 0.0 : divCR(1.0, tmpMs))
 
 void main() {
     uint i = gl_GlobalInvocationID.x;

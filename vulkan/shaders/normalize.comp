@@ -23,8 +23,11 @@ void main() {
     float v = (pc.VolNull == 1u) ? 1.0 : vol[i];
     vec3 V = vec3(v * vx[i], v * vy[i], v * vz[i]);
 
-    float l = length(V);
-    if (l != 0.0) V = V / l;      // normalized(); zero vector stays zero
+    // Match CUDA normalized(): dot, sqrt, correctly-rounded reciprocal multiply.
+    precise float dd = (V.x * V.x + V.y * V.y) + V.z * V.z;
+    float l = sqrt(dd);
+    float veclen = (l != 0.0) ? divCR(1.0, l) : 0.0;
+    V = veclen * V;
 
     vx[i] = V.x;
     vy[i] = V.y;

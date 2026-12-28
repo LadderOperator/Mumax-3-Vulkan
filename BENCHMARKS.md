@@ -6,17 +6,24 @@ Main page: [README.md](README.md) · Build instructions: [BUILDING.md](BUILDING.
 
 ## Test status
 
-- Self-verifying script suite: **173 / 177** `.mx3` scripts pass on Windows/Linux and
-  **174 / 177** on macOS (Apple M4 / MoltenVK), plus **5 / 5** `.go` tests (`antenna`,
-  `custom_anisotropy`, `shifted`, `standardproblem4`, `thermometer`). Across platforms the
-  remaining failures sit at the float32/RNG tolerance boundary against CUDA-derived
-  reference values (`cubic_full`, `dmibulksymm1D`, `gammaLL`, `repeat`,
-  `rk4temperature`; which subset fails depends on the device). They are not correctness
-  defects.
-- Tested on Windows with an NVIDIA RTX 2060 (discrete, staged), an Intel UHD Graphics 730
-  (integrated, mapped) and a Radeon RX 550 (via the `fft-nswap` workaround, see
-  [Workarounds](README.md#workarounds-quirks)), on Linux with an AMD Ryzen AI Max+ / Radeon 8060S APU
-  (integrated, RADV), and on macOS with an Apple M4 (integrated, MoltenVK).
+Re-run on Intel UHD Graphics 770 after the shader-division precision alignment (`divCR`):
+
+- `.go` tests: **5 / 5** pass (`antenna`, `custom_anisotropy`, `shifted`,
+  `standardproblem4`, `thermometer`).
+- Previously failing `.mx3` scripts:
+
+  | Script | Before | After |
+  |---|---|---|
+  | `cubic_full` | 4 ulp off (over tolerance) | **pass, bit-exact vs CUDA reference** |
+  | `dmibulksymm1D` | 1.5e-7 off (over 1e-7 tolerance) | **pass, bit-exact vs CUDA reference** |
+  | `gammaLL` | 1.0e-4 off (tol 1e-5) | **pass, 1.3e-6 off** |
+  | `repeat` | pass | pass |
+  | `rk4temperature` | 0.83768 vs 0.8366 ± 1e-3 | **still fails** — Vulkan Philox RNG stream differs from cuRAND XORWOW |
+
+- Related scripts re-run on UHD 770 and passing: `anisenergy*`, `cubicanisotropy`,
+  `demag2D`, `dmibulksymm`, `uniaxialanisotropy*`, `exchange*`, `standardproblem4*`,
+  `minimizer*`.
+- The full 177-script suite has not been re-run after the alignment.
 
 ## Leaderboard (2048×2048)
 

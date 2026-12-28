@@ -53,7 +53,7 @@ void main() {
     if (i >= uint(pc.N)) return;
 
     float tmpMs;
-    float invMs = ((tmpMs = AMUL(Ms_, pc.Ms_mul, i, pc.MsNull)) == 0.0) ? 0.0 : 1.0 / tmpMs;
+    float invMs = ((tmpMs = AMUL(Ms_, pc.Ms_mul, i, pc.MsNull)) == 0.0) ? 0.0 : divCR(1.0, tmpMs);
 
     float k1 = AMUL(k1_, pc.k1_mul, i, pc.K1Null) * invMs;
     float k2 = AMUL(k2_, pc.k2_mul, i, pc.K2Null) * invMs;
@@ -66,10 +66,13 @@ void main() {
                    AMUL(c2y_, pc.c2y_mul, i, pc.C2Null),
                    AMUL(c2z_, pc.c2z_mul, i, pc.C2Null));
 
+    // Match CUDA normalized(): one reciprocal multiply per axis, zero length -> zero vector
     float l1 = length(u1);
-    if (l1 != 0.0) u1 /= l1;
+    float inv1 = (l1 != 0.0) ? divCR(1.0, l1) : 0.0;
+    u1 = inv1 * u1;
     float l2 = length(u2);
-    if (l2 != 0.0) u2 /= l2;
+    float inv2 = (l2 != 0.0) ? divCR(1.0, l2) : 0.0;
+    u2 = inv2 * u2;
 
     vec3 u3 = cross(u1, u2);   // third axis perpendicular to u1, u2
 

@@ -39,7 +39,7 @@ void main() {
     float alpha = AMUL(alpha_, pc.alpha_mul, i, pc.AlphaNull);
 
     vec3 mxH = cross(m, H);
-    float gilb = -1.0 / (1.0 + alpha * alpha);
+    float gilb = divCR(-1.0, 1.0 + alpha * alpha);
     vec3 torque = gilb * (mxH + alpha * cross(m, mxH));
 
     tx[i] = torque.x;
