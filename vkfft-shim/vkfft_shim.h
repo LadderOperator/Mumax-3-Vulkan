@@ -57,6 +57,11 @@ int vkfft_shim_size(int dim, const int* sizes, int performR2C,
  *   performR2C     1 = real-to-complex (halves memory; mumax3's demag uses this)
  *                  0 = complex-to-complex
  *   normalize      1 = scale the inverse transform by 1/N
+ *   fftNswap       1 = enable the "fft-nswap" workaround: for axis-0 plans
+ *                  whose dispatch is 1xN, let VkFFT swap the X/Y workgroup
+ *                  mapping (dispatch dimensions and shader indices). Decided
+ *                  by the caller's quirks table / MUMAX3_VK_WA, never probed
+ *                  here from device IDs.
  *   buffer         an already-allocated VkBuffer of at least `bufferBytes`
  *   bufferBytes    its size; must be >= vkfft_shim_size()'s answer
  *   out            receives the new plan
@@ -67,6 +72,7 @@ int vkfft_shim_size(int dim, const int* sizes, int performR2C,
 int  vkfft_shim_create(void* instance, void* physicalDevice, void* device,
                        void* queue, void* commandPool, void* fence,
                        int dim, const int* sizes, int performR2C, int normalize,
+                       int fftNswap,
                        void* buffer, unsigned long long bufferBytes,
                        VkfftShimPlan** out, unsigned long long* actualBytes);
 

@@ -623,7 +623,22 @@ static inline VkFFTResult VkFFTPlanAxis(VkFFTApplication* app, VkFFTPlan* FFTPla
         tempSize[2] *= app->configuration.numberKernels * app->configuration.numberBatches;
         if (!(axis->specializationConstants.convolutionStep && (app->configuration.matrixConvolution > 1))) tempSize[2] *= app->configuration.coordinateFeatures;
         
-		if ((app->configuration.maxComputeWorkGroupCount[0] > app->configuration.maxComputeWorkGroupCount[1]) && (tempSize[1] > app->configuration.maxComputeWorkGroupCount[1]) && (tempSize[1] > tempSize[0]) && (tempSize[1] >= tempSize[2])) {
+		int swapXY = 0;
+#if VKFFT_BACKEND == 0
+		// mumax3 quirk "fft-nswap" (queried from vkfft_shim; the decision is
+		// made by the caller's quirks table / MUMAX3_VK_WA, not here). On some
+		// drivers (e.g. Radeon RX 550 under Windows) a 1xN compute dispatch
+		// only runs its first workgroup, so axis-0 plans whose natural
+		// dispatch is 1 x N must use VkFFT's paired dispatch/shader X-Y
+		// remap. The geometry guards stay here so forcing the switch on a
+		// healthy device cannot change unrelated plans.
+		if (vkfft_shim_fft_nswap_enabled() && axis_id == 0 &&
+			tempSize[0] == 1 && tempSize[1] > 1 &&
+			tempSize[1] <= app->configuration.maxComputeWorkGroupCount[0]) {
+			swapXY = 1;
+		}
+#endif
+		if (swapXY || ((app->configuration.maxComputeWorkGroupCount[0] > app->configuration.maxComputeWorkGroupCount[1]) && (tempSize[1] > app->configuration.maxComputeWorkGroupCount[1]) && (tempSize[1] > tempSize[0]) && (tempSize[1] >= tempSize[2]))) {
 			pfUINT temp_tempSize = tempSize[0];
 			tempSize[0] = tempSize[1];
 			tempSize[1] = temp_tempSize;

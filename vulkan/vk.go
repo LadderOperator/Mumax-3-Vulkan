@@ -48,6 +48,8 @@ type Device struct {
 
 	apiVersion uint32 // VK_MAKE_VERSION of the driver's Vulkan API level
 	deviceType uint32 // C.VkPhysicalDeviceType: discrete/integrated/virtual/CPU
+	vendorID   uint32 // VkPhysicalDeviceProperties::vendorID
+	deviceID   uint32 // VkPhysicalDeviceProperties::deviceID
 
 	maxAllocSize uint64 // VkPhysicalDeviceLimits::maxMemoryAllocationSize
 
@@ -135,6 +137,8 @@ func New() (*Device, error) {
 	d.name = C.GoString(&props.deviceName[0])
 	d.apiVersion = uint32(props.apiVersion)
 	d.deviceType = uint32(props.deviceType)
+	d.vendorID = uint32(props.vendorID)
+	d.deviceID = uint32(props.deviceID)
 
 	// maxMemoryAllocationSize lives in VkPhysicalDeviceMaintenance3Properties
 	// (reached through the pNext chain of vkGetPhysicalDeviceProperties2), not

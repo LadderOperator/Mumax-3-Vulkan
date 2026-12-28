@@ -31,11 +31,38 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"log"
+	"os"
 	"runtime"
+	"sync"
 	"unsafe"
 )
 
 var shimInitOnce bool
+
+// quirkLogOnce limits the "applying workaround" log to one line per process
+// (the first FFT plan is created once per device/profile, not per FFT plan).
+var quirkLogOnce sync.Once
+
+// logQuirks prints which named workarounds are active for this device, so
+// users reproducing a problem can tell whether they are on the normal path or
+// a workaround path, and which source selected it. Unknown MUMAX3_VK_WA names
+// are reported (and ignored) rather than silently swallowed.
+func logQuirks(d *Device, q resolvedQuirks) {
+	quirkLogOnce.Do(func() {
+		for _, name := range q.Unknown {
+			log.Printf("vk: unknown workaround %q in MUMAX3_VK_WA (ignored)", name)
+		}
+		for _, name := range q.Enabled {
+			src := ""
+			if q.Source == "env" {
+				src = ", forced by MUMAX3_VK_WA"
+			}
+			log.Printf("vk: applying workaround %q (device 0x%04x:0x%04x, %s%s)",
+				name, d.vendorID, d.deviceID, runtime.GOOS, src)
+		}
+	})
+}
 
 // InitVkFFT initialises the runtime shader compiler that VkFFT uses to build
 // its FFT kernels. Call once before creating any FFT plan; safe from multiple
@@ -112,6 +139,11 @@ func (d *Device) NewFFTPlan(sizes []int, performR2C, normalize bool, buffer *Buf
 		return nil, errors.New("FFT plan needs an allocated buffer")
 	}
 
+	// Named workarounds for this device (quirks table + MUMAX3_VK_WA override).
+	quirks := resolveQuirks(os.Getenv("MUMAX3_VK_WA"), runtime.GOOS, d.vendorID, d.deviceID)
+	logQuirks(d, quirks)
+	fftNswap := hasQuirk(quirks.Enabled, waFFTNswap)
+
 	// initializeVkFFT() submits its own LUT-upload commands; drain any open
 	// batch first so queue/command-pool state is clean.
 	d.Sync()
@@ -140,7 +172,7 @@ func (d *Device) NewFFTPlan(sizes []int, performR2C, normalize bool, buffer *Buf
 		unsafe.Pointer(&fence),
 		C.int(len(sizes)),
 		&csizes[0],
-		b2i(performR2C), b2i(normalize),
+		b2i(performR2C), b2i(normalize), b2i(fftNswap),
 		unsafe.Pointer(&buffer.handle),
 		C.ulonglong(buffer.size),
 		&p.plan, &actual,

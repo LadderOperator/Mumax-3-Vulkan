@@ -3,6 +3,11 @@
  *
  * Compiled with g++ into a static library; see build.sh.
  */
+// Queried from inside the patched VkFFT plan code (vkFFT_Plan_FFT.h) to read
+// the per-create "fft-nswap" workaround flag defined below. Declared before
+// including the VkFFT header because the header calls it.
+extern "C" int vkfft_shim_fft_nswap_enabled(void);
+
 #define VKFFT_BACKEND 0 // 0 = Vulkan
 #include "vkFFT.h"
 
@@ -13,6 +18,15 @@
 #include <cstring>
 #include <cstdlib>
 #include <string>
+
+// Workaround flags passed to vkfft_shim_create. Plan creation is serialized
+// (mumax3 drives one Vulkan device per process), so process-global state is
+// enough; each create call sets the flags before initializeVkFFT plans its
+// shaders. If multi-device-per-process support lands, move these into the
+// VkFFTConfiguration passed down to VkFFTPlanAxis.
+static int g_fftNswap = 0;
+
+extern "C" int vkfft_shim_fft_nswap_enabled(void) { return g_fftNswap; }
 
 struct VkfftShimPlan {
     VkFFTApplication app;
@@ -64,11 +78,13 @@ extern "C" int vkfft_shim_size(int dim, const int* sizes, int performR2C,
 extern "C" int vkfft_shim_create(void* instance, void* physicalDevice, void* device,
                                  void* queue, void* commandPool, void* fence,
                                  int dim, const int* sizes, int performR2C,
-                                 int normalize, void* buffer,
+                                 int normalize, int fftNswap, void* buffer,
                                  unsigned long long bufferBytes,
                                  VkfftShimPlan** out, unsigned long long* actualBytes) {
     (void)instance; // VkFFT does not need the instance
     if (dim < 1 || dim > 3) return VKFFT_ERROR_FFTdim_GT_MAX_FFT_DIMENSIONS;
+
+    g_fftNswap = fftNswap ? 1 : 0;
 
     VkfftShimPlan* p = new (std::nothrow) VkfftShimPlan();
     if (!p) return VKFFT_ERROR_MALLOC_FAILED;

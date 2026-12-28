@@ -36,32 +36,38 @@ import (
 
 func TestDemagConvolutionMatchesBruteForce(t *testing.T) {
 	Init(0)
+	// The 32x32 film needs multiple workgroups along the row-batch
+	// dimension on the RX 550. A single batch misses the regression.
+	for _, size := range [][3]int{{8, 8, 2}, {32, 32, 1}, {64, 48, 1}} {
+		checkDemagConvolution(t, size)
+	}
+}
 
-	size := [3]int{8, 8, 2}
+func checkDemagConvolution(t *testing.T, size [3]int) {
+	t.Helper()
 	pbc := [3]int{0, 0, 0}
 	cellsize := [3]float64{5e-9, 5e-9, 5e-9}
 	kernel := mag.CalcDemagKernel(size, pbc, cellsize, 3)
 
+	// NewDemag releases the host kernel after uploading it.
+	inhost := data.NewSlice(3, size)
+	initConvTestInput(inhost.Vectors())
+	brute := data.NewSlice(3, size)
+	bruteConv(inhost.Vectors(), brute.Vectors(), kernel)
 	c := NewDemag(size, pbc, kernel, false)
 	defer c.Free()
 
-	// same sparse input + Msat/vol setup as the original self-test
-	inhost := data.NewSlice(3, size)
-	initConvTestInput(inhost.Vectors())
 	gpu := NewSlice(3, size)
 	defer gpu.Free()
 	data.Copy(gpu, inhost)
 
-	Msat := NewSlice(1, [3]int{1, 1, 256})
+	Msat := NewSlice(1, size)
 	defer Msat.Free()
 	Memset(Msat, 1)
 
 	vol := data.NilSlice(1, size)
 	c.Exec(gpu, gpu, vol, ToMSlice(Msat))
 	output := gpu.HostCopy()
-
-	brute := data.NewSlice(3, size)
-	bruteConv(inhost.Vectors(), brute.Vectors(), kernel)
 
 	a, b := output.Host(), brute.Host()
 	maxBrute, maxErr := float32(0), float32(0)
@@ -71,17 +77,19 @@ func TestDemagConvolutionMatchesBruteForce(t *testing.T) {
 				maxBrute = v
 			}
 			// B must equal MU0 * brute (Msat = vol = 1 here)
-			if v := fabs(a[cc][i] - float32(mag.Mu0)*b[cc][i]); v > maxErr {
+			if v := fabs(a[cc][i] - float32(mag.Mu0)*b[cc][i]); v != v {
+				t.Fatalf("NaN at size %v component %d cell %d", size, cc, i)
+			} else if v > maxErr {
 				maxErr = v
 			}
 		}
 	}
-	relErr := float64(maxErr) / float64(maxBrute)
-	t.Logf("max|brute| = %.4e   max|B - MU0*brute| = %.4e   rel = %.3e",
-		maxBrute, maxErr, relErr)
+	relErr := float64(maxErr) / (mag.Mu0 * float64(maxBrute))
+	t.Logf("size=%v max|brute| = %.4e   max|B - MU0*brute| = %.4e   rel = %.3e",
+		size, maxBrute, maxErr, relErr)
 
 	// float32 FFT convolution vs float32 brute force; allow generous slack for
-	// FFT accumulation but far below the MU0 factor (1.26e-6) being tested.
+	// FFT accumulation relative to the peak reference field in tesla.
 	if relErr > 1e-4 {
 		t.Fatalf("demag convolution mismatch vs brute force (rel err %.3e > 1e-4): "+
 			"Vulkan FFT convolution is numerically wrong", relErr)
