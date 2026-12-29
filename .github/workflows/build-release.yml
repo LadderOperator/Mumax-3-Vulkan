@@ -396,46 +396,15 @@ jobs:
         with:
           name: "mumax³ v3.12 — Vulkan backend (Windows / Linux / macOS, experimental)"
           body: |
-            Unofficial experimental multi-platform builds of mumax³ v3.12 with a Vulkan compute
-            backend. The original CUDA backend is unchanged and still the default build; the
-            Vulkan backend lets mumax³ run without the NVIDIA CUDA toolkit.
+            Unofficial experimental Vulkan builds of mumax³ v3.12 for Windows x64, Linux x86_64, and macOS arm64 (MoltenVK). The CUDA backend is unchanged.
 
-            The Vulkan port has been tested on AMD unified-memory APUs (Radeon 8060S), Intel
-            integrated GPUs (UHD Graphics 730 / 770 and Arc 140T), Apple Silicon (Apple M4 via
-            MoltenVK), and discrete NVIDIA GPUs.
+            - Windows: `mumax3.12_windows_vulkan.zip` (`mumax3.exe` + bundled `vulkan-1.dll`)
+            - Linux: `mumax3.12_linux_x86_64_vulkan.tar.gz` (`mumax3` + README)
+            - macOS: `mumax3.12_macos_arm64_vulkan.tar.gz` (launcher, `mumax3.bin`, MoltenVK libs)
 
-            ### What's included
+            Tested on NVIDIA RTX 2060, Intel UHD 730/770 and Arc 140T, AMD Radeon 8060S, and Apple M4. See `BENCHMARKS.md` for test status, benchmarks, and known limitations.
 
-            - **Windows x64** (`mumax3.12_windows_vulkan.zip`): `mumax3.exe` + bundled `vulkan-1.dll`
-            - **Linux x86_64** (`mumax3.12_linux_x86_64_vulkan.tar.gz`): `mumax3` (+ README)
-            - **macOS arm64** (`mumax3.12_macos_arm64_vulkan.tar.gz`): `mumax3` launcher,
-              `mumax3.bin`, bundled `libvulkan` / `libMoltenVK` dylibs and `MoltenVK_icd.json`
-
-            ### Highlights
-
-            - Cross-vendor Vulkan backend for discrete GPUs, integrated/APU graphics, and Apple Silicon.
-            - Faster command submission: batched GPU work, cached descriptor sets, and VkFFT recorded
-              directly into the shared command buffer.
-            - Lower host memory peaks: cached demag kernels are streamed on demand; on Intel UHD
-              Graphics 730, 8192×8192 peak working set dropped from ~23.9 GB to ~13.6 GB.
-            - Faster demagnetization FFT: in-place padded FFT buffers and dynamic reduction grids.
-            - Benchmarks (2048×2048, `bench/bench.mx3`):
-              - RTX 2060 Vulkan: **2.52×10⁸ cells·evals/s** (33rd / 60, near GTX 1660 Ti class)
-              - Intel Arc 140T Vulkan: **9.59×10⁷** (51st / 60)
-              - Intel UHD Graphics 730 Vulkan: **3.14×10⁷**
-            - Validation: **173 / 177** `.mx3` scripts pass on Windows/Linux and **174 / 177** on
-              macOS (Apple M4 / MoltenVK), plus **5 / 5** `.go` tests. The remaining cases sit at
-              the float32/RNG tolerance boundary.
-
-            ### Notes
-
-            - Experimental, unofficial fork. Not bit-identical to CUDA (float32 operation order and
-              RNG differ).
-            - Linux build requires a Vulkan loader (`libvulkan.so.1`) from the GPU driver and
-              glibc 2.39+.
-            - Personal hobby project; provided “as is” under GNU GPL v3, with no warranty or
-              maintenance commitment.
-            - Full details, benchmark data and known limitations are in the README.
+            Experimental hobby project; provided as-is under GNU GPL v3, no warranty or maintenance commitment.
           files: |
             release-assets/windows/mumax3.12_windows_vulkan.zip
             release-assets/linux/mumax3.12_linux_x86_64_vulkan.tar.gz
