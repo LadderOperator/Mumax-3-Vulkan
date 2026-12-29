@@ -11,6 +11,7 @@ Main page: [README.md](README.md) · Build instructions: [BUILDING.md](BUILDING.
 | Device | Type | OS | `.mx3` | `.go` | Non-passing | Expected / tolerance |
 |---|---|---|---:|---:|---|---|
 | AMD Radeon 8060S | integrated GPU / APU, RADV, mapped | Linux x86_64 (Debian 13) | 175/177 | 5/5 | <ul><li>`demag2D_big.mx3` (kxy = 1.43e-9)</li><li>`rk4temperature.mx3`* (m[2] = 0.83768)</li></ul> | <ul><li>kxy = 0 ± 1e-9</li><li>m[2] = 0.8366 ± 1e-3</li></ul> |
+| Intel UHD Graphics 770 | integrated GPU / APU, mapped | Windows x86_64 | 176/177 | 5/5 | <ul><li>`rk4temperature.mx3`* (m[2] = 0.83768)</li></ul> | <ul><li>m[2] = 0.8366 ± 1e-3</li></ul> |
 
 ## Leaderboard (2048×2048)
 
