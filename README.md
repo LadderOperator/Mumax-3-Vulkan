@@ -131,10 +131,9 @@ msbuild build.proj
   product, not NVIDIA-endorsed.
 - **Not bit-identical to CUDA.** Shader division is aligned to CUDA's correctly-rounded
   arithmetic (`divCR` in `vulkan/shaders.go`), but VkFFT vs cuFFT rounding, FMA choices
-  and the RNG stream (Philox vs cuRAND XORWOW) still differ. A few upstream verification
-  scripts sit at the tolerance boundary for this reason — currently `rk4temperature`
-  (RNG stream); see [BENCHMARKS.md](BENCHMARKS.md). Cross-check against CUDA or analytics
-  where accuracy matters.
+  and the RNG stream (Philox vs cuRAND XORWOW) still differ. See
+  [BENCHMARKS.md](BENCHMARKS.md) for the current test report. Cross-check against CUDA or
+  analytics where accuracy matters.
 - **Academic use: judge the accuracy yourself.** You are responsible for deciding whether
   the numerical accuracy is adequate for your conclusions.
 - **No warranty; hobby project.** Personal interest project, not a supported product; no

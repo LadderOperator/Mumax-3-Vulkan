@@ -4,26 +4,13 @@
 
 Main page: [README.md](README.md) · Build instructions: [BUILDING.md](BUILDING.md)
 
-## Test status
+## Test report
 
-Re-run on Intel UHD Graphics 770 after the shader-division precision alignment (`divCR`):
+*Method: `test/run.bash` (`-paranoid=false -cache /tmp -http "" -f`); 177 `.mx3` self-verification scripts + 5 `.go` tests, built with `-tags vulkan`. \* RNG stream (Vulkan Philox vs cuRAND).*
 
-- `.go` tests: **5 / 5** pass (`antenna`, `custom_anisotropy`, `shifted`,
-  `standardproblem4`, `thermometer`).
-- Previously failing `.mx3` scripts:
-
-  | Script | Before | After |
-  |---|---|---|
-  | `cubic_full` | 4 ulp off (over tolerance) | **pass, bit-exact vs CUDA reference** |
-  | `dmibulksymm1D` | 1.5e-7 off (over 1e-7 tolerance) | **pass, bit-exact vs CUDA reference** |
-  | `gammaLL` | 1.0e-4 off (tol 1e-5) | **pass, 1.3e-6 off** |
-  | `repeat` | pass | pass |
-  | `rk4temperature` | 0.83768 vs 0.8366 ± 1e-3 | **still fails** — Vulkan Philox RNG stream differs from cuRAND XORWOW |
-
-- Related scripts re-run on UHD 770 and passing: `anisenergy*`, `cubicanisotropy`,
-  `demag2D`, `dmibulksymm`, `uniaxialanisotropy*`, `exchange*`, `standardproblem4*`,
-  `minimizer*`.
-- The full 177-script suite has not been re-run after the alignment.
+| Device | Type | OS | `.mx3` | `.go` | Non-passing | Expected / tolerance |
+|---|---|---|---:|---:|---|---|
+| AMD Radeon 8060S | integrated GPU / APU, RADV, mapped | Linux x86_64 (Debian 13) | 175/177 | 5/5 | <ul><li>`demag2D_big.mx3` (kxy = 1.43e-9)</li><li>`rk4temperature.mx3`* (m[2] = 0.83768)</li></ul> | <ul><li>kxy = 0 ± 1e-9</li><li>m[2] = 0.8366 ± 1e-3</li></ul> |
 
 ## Leaderboard (2048×2048)
 
