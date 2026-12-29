@@ -57,13 +57,19 @@ float divCR(float a, float b) {
 `
 
 // injectPrelude inserts shaderPrelude right after the shader's #version line.
+// Matches both LF and CRLF checkouts: a Windows checkout with core.autocrlf
+// gives "#version 450\r\n", which a literal "#version 450\n" lookup misses.
 func injectPrelude(src string) string {
-	const ver = "#version 450\n"
-	i := strings.Index(src, ver)
+	i := strings.Index(src, "#version 450")
 	if i < 0 {
 		return src
 	}
-	return src[:i+len(ver)] + shaderPrelude + src[i+len(ver):]
+	nl := strings.IndexByte(src[i:], '\n')
+	if nl < 0 {
+		return src
+	}
+	cut := i + nl + 1
+	return src[:cut] + shaderPrelude + src[cut:]
 }
 
 // ShaderSource returns the GLSL source of the named compute shader
