@@ -13,10 +13,7 @@ Main page: [README.md](README.md) · Build instructions: [BUILDING.md](BUILDING.
 | NVIDIA GeForce RTX 2060 | discrete GPU, staged | Windows x86_64 | 174/177 | 5/5 | <ul><li>`dmibulksymm1D.mx3` (alongZ = 0.9850894)</li><li>`repeat.mx3` (m[0] = 0.51495)</li><li>`rk4temperature.mx3`* (m[2] = 0.83768)</li></ul> | <ul><li>alongZ = 0.9850900 ± 1e-7</li><li>m[0] = 0.525 ± 1e-2</li><li>m[2] = 0.8366 ± 1e-3</li></ul> |
 | AMD Radeon 8060S | integrated GPU / APU, RADV, mapped | Linux x86_64 (Debian 13) | 175/177 | 5/5 | <ul><li>`demag2D_big.mx3` (kxy = 1.43e-9)</li><li>`rk4temperature.mx3`* (m[2] = 0.83768)</li></ul> | <ul><li>kxy = 0 ± 1e-9</li><li>m[2] = 0.8366 ± 1e-3</li></ul> |
 | Intel UHD Graphics 770 | integrated GPU / APU, mapped | Windows x86_64 | 176/177 | 5/5 | <ul><li>`rk4temperature.mx3`* (m[2] = 0.83768)</li></ul> | <ul><li>m[2] = 0.8366 ± 1e-3</li></ul> |
-
-Additional targeted check on Windows Intel UHD Graphics 730 (mapped): `dmibulksymm1D.mx3`,
-`repeat.mx3`, and `demag2D_big.mx3` pass; `rk4temperature.mx3` still fails on the RNG
-stream (m[2] = 0.83768 vs 0.8366 ± 1e-3).
+| Intel UHD Graphics 730 | integrated GPU / APU, mapped | Windows x86_64 | 176/177 | 5/5 | <ul><li>`rk4temperature.mx3`* (m[2] = 0.83768)</li></ul> | <ul><li>m[2] = 0.8366 ± 1e-3</li></ul> |
 
 ## Leaderboard (2048×2048)
 
